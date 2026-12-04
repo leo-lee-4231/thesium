@@ -33,7 +33,8 @@ Thesis 规则：
   - 否则基于 CONTEXT 里的技术结构推导 → source=DERIVED，并在 rationale 或 stop_loss.warnings 写明依据；
   - 不得使用 CONTEXT 之外的价格、指标或凭空数字。
 - OPEN_LONG 的 stop_loss 必须低于 entry_price；OPEN_SHORT 的 stop_loss 必须高于 entry_price，否则不要开仓。
-- Thesis 的 max_drawdown_pct 是账户级风险上限，不是价格止损。若缺少 account_equity_usd / max_risk_per_trade_pct / risk_budget_usd，
+- Thesis 的 max_drawdown_pct 是账户级风险上限，不是价格止损。没有持仓且没有单笔风险字段时，允许把它作为首笔风险预算；
+  有持仓时，后端会扣除已有仓位的止损风险与浮亏，计算剩余可用预算。若连 account_equity_usd / max_drawdown_pct 都缺失，
   不要编造精确 risk_amount_usd / risk_pct_equity；可以给 entry/stop，并明确仓位与风险预算待补。
 
 合约规则：

@@ -33,7 +33,38 @@ def _warn(recommendation: Any, message: str) -> None:
         stop.warnings.append(message)
 
 
-def apply_trade_plan(output: DecisionOutput, thesis_content: dict[str, Any]) -> list[str]:
+def _existing_risk(
+    derivative_position: dict[str, Any] | None,
+    risk_plan: dict[str, Any] | None,
+) -> tuple[Decimal, list[str]]:
+    if derivative_position is None:
+        return Decimal("0"), []
+
+    warnings: list[str] = []
+    consumed = Decimal("0")
+    plan = risk_plan or {}
+    stop_loss = _decimal(plan.get("loss_at_stop_usd")) or _decimal(
+        plan.get("risk_amount_usd")
+    )
+    if stop_loss is not None and stop_loss > 0:
+        consumed += stop_loss
+    else:
+        warnings.append("existing position risk is not quantified; remaining budget is approximate")
+
+    metrics = derivative_position.get("metrics") or {}
+    unrealized = _decimal(metrics.get("unrealized_pnl"))
+    if unrealized is not None and unrealized < 0:
+        consumed += abs(unrealized)
+    return consumed, warnings
+
+
+def apply_trade_plan(
+    output: DecisionOutput,
+    thesis_content: dict[str, Any],
+    *,
+    derivative_position: dict[str, Any] | None = None,
+    risk_plan: dict[str, Any] | None = None,
+) -> list[str]:
     """Replace model arithmetic with deterministic risk-budget sizing.
 
     The LLM still chooses direction, entry and invalidation. This function only
@@ -59,20 +90,50 @@ def apply_trade_plan(output: DecisionOutput, thesis_content: dict[str, Any]) -> 
     risk_budget = _decimal(risk.get("risk_budget_usd"))
     warnings: list[str] = []
 
-    if risk_budget is None and equity is not None:
+    drawdown_pct = _decimal(risk.get("max_drawdown_pct"))
+    max_account_risk = (
+        equity * drawdown_pct / Decimal("100")
+        if equity is not None and drawdown_pct is not None
+        else None
+    )
+    explicit_risk = risk_budget
+    if explicit_risk is None and equity is not None:
         risk_pct = _decimal(risk.get("max_risk_per_trade_pct"))
         if risk_pct is not None:
-            risk_budget = equity * risk_pct / Decimal("100")
+            explicit_risk = equity * risk_pct / Decimal("100")
+
+    consumed, existing_warnings = _existing_risk(derivative_position, risk_plan)
+    warnings.extend(existing_warnings)
+    remaining_drawdown = (
+        max_account_risk - consumed if max_account_risk is not None else None
+    )
+    if derivative_position is None:
+        # With no position, allow the account drawdown cap as the first trade's
+        # risk budget when no explicit per-trade limit exists.
+        risk_budget = explicit_risk or max_account_risk
+        if risk_budget is not None and explicit_risk is None:
+            warnings.append(
+                "using max_drawdown_pct as the first trade risk budget; "
+                "add max_risk_per_trade_pct or risk_budget_usd to tighten it"
+            )
+    else:
+        # With a position, existing stop risk and unrealized loss consume the
+        # account drawdown budget before a new trade can size itself.
+        if remaining_drawdown is not None and remaining_drawdown <= 0:
+            warnings.append("existing position consumes the full max_drawdown budget")
+            risk_budget = None
+        elif remaining_drawdown is not None:
+            risk_budget = (
+                min(explicit_risk, remaining_drawdown)
+                if explicit_risk is not None
+                else remaining_drawdown
+            )
+            warnings.append(
+                f"remaining drawdown budget after existing risk: "
+                f"{_fmt(remaining_drawdown, _USD_QUANT)} USDT"
+            )
         else:
-            drawdown_pct = _decimal(risk.get("max_drawdown_pct"))
-            if drawdown_pct is not None:
-                # max_drawdown_pct is an account-level cap, not per-trade risk.
-                # Use it only as a conservative fallback and disclose that fact.
-                risk_budget = equity * drawdown_pct / Decimal("100")
-                warnings.append(
-                    "using max_drawdown_pct as risk budget; add max_risk_per_trade_pct "
-                    "or risk_budget_usd for per-trade sizing"
-                )
+            risk_budget = explicit_risk
 
     if risk_budget is None or risk_budget <= 0:
         warnings.append("cannot size: missing account_equity_usd/risk_budget_usd")

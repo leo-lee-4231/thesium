@@ -68,3 +68,38 @@ def test_missing_risk_budget_does_not_invent_size() -> None:
     assert recommendation.notional_usd is None
     assert recommendation.margin_usd is None
     assert any("cannot size" in warning for warning in warnings)
+
+
+def test_existing_position_reduces_new_trade_budget() -> None:
+    decision = output()
+    apply_trade_plan(
+        decision,
+        {
+            "risk": {"account_equity_usd": "5800", "max_drawdown_pct": "10"},
+            "derivative_intent": {"max_leverage": "5", "max_margin_usd": "5800"},
+        },
+        derivative_position={"metrics": {"unrealized_pnl": "0"}},
+        risk_plan={"loss_at_stop_usd": "300"},
+    )
+    recommendation = decision.derivative_recommendation
+    assert recommendation is not None
+    assert recommendation.stop_loss is not None
+    assert recommendation.stop_loss.risk_amount_usd == "280.00"
+    assert recommendation.quantity_base == "0.12173913"
+
+
+def test_existing_position_can_exhaust_budget() -> None:
+    decision = output()
+    warnings = apply_trade_plan(
+        decision,
+        {
+            "risk": {"account_equity_usd": "5800", "max_drawdown_pct": "10"},
+            "derivative_intent": {"max_leverage": "5"},
+        },
+        derivative_position={"metrics": {"unrealized_pnl": "0"}},
+        risk_plan={"loss_at_stop_usd": "600"},
+    )
+    recommendation = decision.derivative_recommendation
+    assert recommendation is not None
+    assert recommendation.quantity_base is None
+    assert any("consumes the full" in warning for warning in warnings)

@@ -88,7 +88,12 @@ class AgentRuntime:
             )
             if errors:
                 raise AgentError("SCHEMA_INVALID", "; ".join(errors), run.id)
-            warnings = apply_trade_plan(output, thesis_content)
+            warnings = apply_trade_plan(
+                output,
+                thesis_content,
+                derivative_position=ctx.derivative_position,
+                risk_plan=ctx.risk_plan,
+            )
             if warnings:
                 logger.info(
                     "trade plan sized deterministically",
