@@ -45,6 +45,12 @@ Thesis 规则：
 - 无持仓时可用 action=NONE；建议开仓用 OPEN_LONG/OPEN_SHORT（做空需 Thesis 允许）。
 - 如果 Thesis 与指标冲突、找不到可辩护的止损位，或风险预算明显不足，才给 WAIT/REVIEW 并说明缺什么。
 
+现货规则：
+- 现货建议用 spot_recommendation 表达，不要只写在 summary 里。
+- 建议买入/加仓/减仓/卖出时给出 entry_price、take_profit_price、quantity_base、notional_usd，以及可辩护的 stop_loss；
+  数量按 Thesis 风险预算反推，现货没有杠杆、没有保证金字段。
+- 仅观察/持有但不操作时 action=HOLD 或 NONE，quantity_base/notional_usd 可为空。
+
 输出字段：
 - decision: BUY/SELL/HOLD/REDUCE/WAIT/REVIEW（整体立场）
 - confidence: 0..1 的自评把握，不是胜率
@@ -54,6 +60,8 @@ Thesis 规则：
 - market.recent_bars: {1h: [...], 4h: [...], 1d: [...]}，每项含 open_time/open/high/low/close/volume/confirmed/ema20/ema50/rsi14/macd/macd_signal/macd_hist/volatility_pct/trend
 - thesis_alignment: {status(ALIGNED|PARTIALLY_ALIGNED|CONFLICTING|UNKNOWN), explanation, conflicting_fields}
 - position_impact: {assessment(NO_POSITION|EXISTING_POSITION_ALIGNED|EXISTING_POSITION_EXPOSED_TO_DOWNSIDE|EXISTING_POSITION_UNDERUTILIZED|RISK_BUDGET_EXCEEDED), exposure_usd, unrealized_pnl_usd, risk_budget_usage_pct, notes}
+- spot_recommendation: null 或 {action(BUY|SELL|REDUCE|HOLD|NONE), entry_price, take_profit_price, quantity_base, notional_usd, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}, rationale}
+  现货建议与合约建议可以同时存在；没有现货操作时 null。
 - derivative_recommendation: null 或 {action, entry_price, take_profit_price, leverage, quantity_base, notional_usd, margin_usd, size_change_pct, rationale, invalidation_conditions, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}}
 - changes_since_previous: [{field, before, after, reason}] 或 []
 - invalidation_conditions: [{condition, threshold, monitorable}] 或 []

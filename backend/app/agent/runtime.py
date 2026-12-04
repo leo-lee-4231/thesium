@@ -129,6 +129,7 @@ class AgentRuntime:
             evidence_against=parsed_json["evidence_against"],
             thesis_alignment=parsed_json["thesis_alignment"],
             position_impact=parsed_json["position_impact"],
+            spot_recommendation=parsed_json.get("spot_recommendation"),
             derivative_recommendation=parsed_json.get("derivative_recommendation"),
             changes_since_previous=parsed_json["changes_since_previous"],
             invalidation_conditions=parsed_json["invalidation_conditions"],

@@ -455,6 +455,7 @@ class InvestmentDecision(Base):
     position_impact: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    spot_recommendation: Mapped[dict | None] = mapped_column(JSONB)
     derivative_recommendation: Mapped[dict | None] = mapped_column(JSONB)
     changes_since_previous: Mapped[list] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")

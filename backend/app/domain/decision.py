@@ -117,6 +117,28 @@ class StopLossPlan(BaseModel):
         return _numeric_string(value)
 
 
+class SpotRecommendation(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    action: Literal["BUY", "SELL", "REDUCE", "HOLD", "NONE"] = "NONE"
+    entry_price: str | None = None
+    take_profit_price: str | None = None
+    quantity_base: str | None = None
+    notional_usd: str | None = None
+    stop_loss: StopLossPlan | None = None
+    rationale: str = ""
+
+    @field_validator(
+        "entry_price",
+        "take_profit_price",
+        "quantity_base",
+        "notional_usd",
+        mode="before",
+    )
+    @classmethod
+    def normalize_numeric_strings(cls, value: object) -> object:
+        return _numeric_string(value)
+
+
 class DerivativeRecommendation(BaseModel):
     model_config = ConfigDict(extra="ignore")
     action: DerivativeAction
@@ -172,6 +194,7 @@ class DecisionOutput(BaseModel):
     evidence_against: list[Evidence] = Field(default_factory=list)
     thesis_alignment: ThesisAlignment = Field(default_factory=ThesisAlignment)
     position_impact: PositionImpact = Field(default_factory=PositionImpact)
+    spot_recommendation: SpotRecommendation | None = None
     derivative_recommendation: DerivativeRecommendation | None = None
     changes_since_previous: list[Any] = Field(default_factory=list)
     invalidation_conditions: list[Any] = Field(default_factory=list)

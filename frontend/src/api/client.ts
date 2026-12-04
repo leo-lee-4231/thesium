@@ -241,6 +241,16 @@ export interface StopLossPlan {
   warnings: string[]
 }
 
+export interface SpotRecommendation {
+  action: string
+  entry_price: string | null
+  take_profit_price: string | null
+  quantity_base: string | null
+  notional_usd: string | null
+  stop_loss: StopLossPlan | null
+  rationale: string
+}
+
 export interface DerivativeRecommendation {
   action: string
   entry_price: string | null
@@ -278,6 +288,7 @@ export interface Decision {
     risk_budget_usage_pct: string | null
     notes: string | null
   }
+  spot_recommendation: SpotRecommendation | null
   derivative_recommendation: DerivativeRecommendation | null
   changes_since_previous: unknown[]
   invalidation_conditions: unknown[]

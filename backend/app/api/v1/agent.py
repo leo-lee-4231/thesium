@@ -49,6 +49,7 @@ def _decision(decision: InvestmentDecision) -> dict[str, object]:
         "priority": decision.priority,
         "summary": decision.summary,
         "evidence_for": decision.evidence_for,
+        "spot_recommendation": decision.spot_recommendation,
         "evidence_against": decision.evidence_against,
         "thesis_alignment": decision.thesis_alignment,
         "position_impact": decision.position_impact,

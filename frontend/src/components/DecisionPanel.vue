@@ -12,6 +12,7 @@ const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 
 const latest = computed(() => decisions.value[0] ?? null)
+const spot = computed(() => latest.value?.spot_recommendation ?? null)
 const trade = computed(() => latest.value?.derivative_recommendation ?? null)
 const tradeDistance = computed(() => {
   const entry = Number(trade.value?.entry_price)
@@ -150,6 +151,46 @@ onMounted(() => {
       <p v-if="latest.thesis_alignment.explanation" class="muted">
         {{ latest.thesis_alignment.explanation }}
       </p>
+
+      <div v-if="spot && spot.action !== 'NONE'" class="derivative-plan">
+        <header>
+          <span class="card-kicker">Spot trade plan</span>
+          <strong :class="decisionClass(spot.action)">{{ spot.action }}</strong>
+        </header>
+
+        <div class="trade-plan-grid">
+          <div><span>方向</span><strong>{{ spot.action }}</strong></div>
+          <div><span>入场</span><strong>{{ fmtNumber(spot.entry_price) }}</strong></div>
+          <div>
+            <span>止损</span>
+            <strong>
+              {{ fmtNumber(spot.stop_loss?.price) }}
+              <small v-if="spot.stop_loss?.source">{{ spot.stop_loss.source }}</small>
+            </strong>
+          </div>
+          <div><span>目标</span><strong>{{ fmtNumber(spot.take_profit_price) }}</strong></div>
+          <div>
+            <span>止损距离</span>
+            <strong>
+              {{ fmtNumber(spot.stop_loss?.distance_pct) }}%
+            </strong>
+          </div>
+          <div>
+            <span>风险预算</span>
+            <strong>
+              {{ fmtNumber(spot.stop_loss?.risk_amount_usd) }} USDT
+              <small v-if="spot.stop_loss?.risk_pct_equity">{{ spot.stop_loss.risk_pct_equity }}%</small>
+            </strong>
+          </div>
+          <div><span>数量</span><strong>{{ fmtQuantity(spot.quantity_base) }} BTC</strong></div>
+          <div><span>名义仓位</span><strong>{{ fmtNumber(spot.notional_usd) }} USDT</strong></div>
+        </div>
+
+        <p v-if="spot.rationale" class="trade-rationale">{{ spot.rationale }}</p>
+        <div v-if="spot.stop_loss?.warnings?.length" class="trade-warnings">
+          <span v-for="warning in spot.stop_loss.warnings" :key="warning">{{ warning }}</span>
+        </div>
+      </div>
 
       <div v-if="trade" class="derivative-plan">
         <header>

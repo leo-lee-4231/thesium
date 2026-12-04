@@ -63,6 +63,37 @@ def _impact_line(decision: InvestmentDecision) -> str:
     return "；".join(parts)
 
 
+def _spot_lines(decision: InvestmentDecision) -> list[str]:
+    recommendation = decision.spot_recommendation or {}
+    action = recommendation.get("action")
+    if not action or action == "NONE":
+        return []
+    lines = [f"现货建议：{action}"]
+    if recommendation.get("entry_price") is not None:
+        lines.append(f"建议入场：{recommendation['entry_price']}")
+    if recommendation.get("take_profit_price") is not None:
+        lines.append(f"目标价：{recommendation['take_profit_price']}")
+    if recommendation.get("quantity_base") is not None:
+        lines.append(f"数量：{recommendation['quantity_base']}")
+    if recommendation.get("notional_usd") is not None:
+        lines.append(f"名义金额：{recommendation['notional_usd']} USDT")
+    if recommendation.get("rationale"):
+        lines.append(f"理由：{recommendation['rationale']}")
+    stop = recommendation.get("stop_loss") or {}
+    if stop.get("price"):
+        lines.append(
+            "止损：{price}（{source}；风险 {risk} USD / {pct}% 权益）".format(
+                price=stop.get("price"),
+                source=stop.get("source", "—"),
+                risk=stop.get("risk_amount_usd", "—"),
+                pct=stop.get("risk_pct_equity", "—"),
+            )
+        )
+        for warning in stop.get("warnings") or []:
+            lines.append(f"止损提醒：{warning}")
+    return lines
+
+
 def _derivative_lines(decision: InvestmentDecision) -> list[str]:
     recommendation = decision.derivative_recommendation or {}
     action = recommendation.get("action")
@@ -139,6 +170,9 @@ def build_notification(
     text_lines.extend(["", "支持证据：", *(_evidence_lines(decision.evidence_for) or ["- 无"]),
                        "", "反面证据：", *(_evidence_lines(decision.evidence_against) or ["- 无"]),
                        "", _impact_line(decision)])
+    spot = _spot_lines(decision)
+    if spot:
+        text_lines.extend(["", *spot])
     derivative = _derivative_lines(decision)
     if derivative:
         text_lines.extend(["", *derivative])
@@ -169,6 +203,7 @@ def build_notification(
         f"<li>{esc(line[2:])}</li>"
         for line in (_evidence_lines(decision.evidence_against) or ["- 无"])
     )
+    spot_html = "".join(f"<li>{esc(line)}</li>" for line in spot)
     derivative_html = "".join(f"<li>{esc(line)}</li>" for line in derivative)
     invalidation_html = "".join(f"<li>{esc(line[2:])}</li>" for line in invalidations)
     detail_url = settings.web_base_url.rstrip("/") + "/products/" + asset.symbol.lower()
@@ -183,6 +218,7 @@ def build_notification(
 <h3>支持证据</h3><ul>{evidence_html}</ul>
 <h3>反面证据</h3><ul>{against_html}</ul>
 <h3>持仓影响</h3><p>{esc(_impact_line(decision))}</p>
+{('<h3>现货建议</h3><ul>' + spot_html + '</ul>') if spot else ''}
 {('<h3>合约建议</h3><ul>' + derivative_html + '</ul>') if derivative else ''}
 {('<h3>失效条件</h3><ul>' + invalidation_html + '</ul>') if invalidations else ''}
 <p style="color:#6b7280">数据质量：{esc(quality.get('status', 'UNKNOWN'))} /
