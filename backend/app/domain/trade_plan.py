@@ -102,11 +102,17 @@ def apply_trade_plan(
         if risk_pct is not None:
             explicit_risk = equity * risk_pct / Decimal("100")
 
+    model_risk = (
+        _decimal(recommendation.stop_loss.risk_amount_usd)
+        if recommendation.stop_loss is not None
+        else None
+    )
     consumed, existing_warnings = _existing_risk(derivative_position, risk_plan)
     warnings.extend(existing_warnings)
     remaining_drawdown = (
         max_account_risk - consumed if max_account_risk is not None else None
     )
+    budget_exhausted = False
     if derivative_position is None:
         # With no position, allow the account drawdown cap as the first trade's
         # risk budget when no explicit per-trade limit exists.
@@ -122,6 +128,7 @@ def apply_trade_plan(
         if remaining_drawdown is not None and remaining_drawdown <= 0:
             warnings.append("existing position consumes the full max_drawdown budget")
             risk_budget = None
+            budget_exhausted = True
         elif remaining_drawdown is not None:
             risk_budget = (
                 min(explicit_risk, remaining_drawdown)
@@ -134,6 +141,12 @@ def apply_trade_plan(
             )
         else:
             risk_budget = explicit_risk
+
+    if risk_budget is None and not budget_exhausted and model_risk is not None:
+        risk_budget = model_risk
+        warnings.append(
+            "using model-provided risk_amount_usd because Thesis risk budget/equity is incomplete"
+        )
 
     if risk_budget is None or risk_budget <= 0:
         warnings.append("cannot size: missing account_equity_usd/risk_budget_usd")

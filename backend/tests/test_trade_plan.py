@@ -103,3 +103,17 @@ def test_existing_position_can_exhaust_budget() -> None:
     assert recommendation is not None
     assert recommendation.quantity_base is None
     assert any("consumes the full" in warning for warning in warnings)
+
+
+def test_falls_back_to_model_risk_amount_when_thesis_budget_missing() -> None:
+    decision = output()
+    assert decision.derivative_recommendation is not None
+    assert decision.derivative_recommendation.stop_loss is not None
+    decision.derivative_recommendation.stop_loss.risk_amount_usd = "580"
+    warnings = apply_trade_plan(decision, {})
+    recommendation = decision.derivative_recommendation
+    assert recommendation is not None
+    assert recommendation.quantity_base == "0.25217391"
+    assert recommendation.stop_loss is not None
+    assert recommendation.stop_loss.risk_amount_usd == "580.00"
+    assert any("model-provided risk_amount_usd" in warning for warning in warnings)
