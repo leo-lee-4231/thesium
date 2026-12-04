@@ -1,4 +1,10 @@
-from app.domain.decision import DecisionOutput, Evidence, PositionImpact, validate_decision
+from app.domain.decision import (
+    DecisionOutput,
+    Evidence,
+    PositionImpact,
+    StopLossPlan,
+    validate_decision,
+)
 
 
 def base_output(**overrides):  # type: ignore[no-untyped-def]
@@ -204,3 +210,17 @@ def test_decision_accepts_numeric_trade_plan_values() -> None:
     assert recommendation.stop_loss is not None
     assert recommendation.stop_loss.price == "54850"
     assert recommendation.stop_loss.risk_amount_usd == "580"
+
+
+def test_stop_loss_warnings_accept_single_string() -> None:
+    stop = StopLossPlan(
+        price="52000",
+        source="DERIVED",
+        warnings="该止损基于 4h EMA20，建议连续止损后复盘。",
+    )
+    assert stop.warnings == ["该止损基于 4h EMA20，建议连续止损后复盘。"]
+
+
+def test_stop_loss_warnings_accept_none() -> None:
+    stop = StopLossPlan(price="52000", source="DERIVED", warnings=None)  # type: ignore[arg-type]
+    assert stop.warnings == []

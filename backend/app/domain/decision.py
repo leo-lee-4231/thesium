@@ -116,6 +116,17 @@ class StopLossPlan(BaseModel):
     def normalize_numeric_strings(cls, value: object) -> object:
         return _numeric_string(value)
 
+    @field_validator("warnings", mode="before")
+    @classmethod
+    def normalize_warnings(cls, value: object) -> object:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, tuple):
+            return list(value)
+        return value
+
 
 class SpotRecommendation(BaseModel):
     model_config = ConfigDict(extra="ignore")
