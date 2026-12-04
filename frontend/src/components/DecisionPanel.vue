@@ -141,6 +141,18 @@ onMounted(() => {
           <span v-if="latest.derivative_recommendation.take_profit_price" class="mono">
             目标 {{ latest.derivative_recommendation.take_profit_price }}
           </span>
+          <span v-if="latest.derivative_recommendation.leverage" class="mono">
+            {{ latest.derivative_recommendation.leverage }}x
+          </span>
+          <span v-if="latest.derivative_recommendation.quantity_base" class="mono">
+            数量 {{ latest.derivative_recommendation.quantity_base }}
+          </span>
+          <span v-if="latest.derivative_recommendation.notional_usd" class="mono">
+            名义 {{ latest.derivative_recommendation.notional_usd }} USDT
+          </span>
+          <span v-if="latest.derivative_recommendation.margin_usd" class="mono">
+            保证金 {{ latest.derivative_recommendation.margin_usd }} USDT
+          </span>
         </div>
         <div v-if="latest.derivative_recommendation.stop_loss" class="stop-loss-box">
           <span>止损 {{ latest.derivative_recommendation.stop_loss.price }}</span>

@@ -73,6 +73,14 @@ def _derivative_lines(decision: InvestmentDecision) -> list[str]:
         lines.append(f"建议入场：{recommendation['entry_price']}")
     if recommendation.get("take_profit_price") is not None:
         lines.append(f"目标价：{recommendation['take_profit_price']}")
+    if recommendation.get("leverage") is not None:
+        lines.append(f"杠杆：{recommendation['leverage']}x")
+    if recommendation.get("quantity_base") is not None:
+        lines.append(f"数量：{recommendation['quantity_base']}")
+    if recommendation.get("notional_usd") is not None:
+        lines.append(f"名义仓位：{recommendation['notional_usd']} USDT")
+    if recommendation.get("margin_usd") is not None:
+        lines.append(f"保证金：{recommendation['margin_usd']} USDT")
     if recommendation.get("size_change_pct") is not None:
         lines.append(f"调整比例：{recommendation['size_change_pct']}%")
     if recommendation.get("rationale"):

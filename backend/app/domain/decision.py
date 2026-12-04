@@ -102,6 +102,10 @@ class DerivativeRecommendation(BaseModel):
     action: DerivativeAction
     entry_price: str | None = None
     take_profit_price: str | None = None
+    leverage: str | None = None
+    quantity_base: str | None = None
+    notional_usd: str | None = None
+    margin_usd: str | None = None
     size_change_pct: str | None = None
     rationale: str = ""
     invalidation_conditions: list[Any] = Field(default_factory=list)

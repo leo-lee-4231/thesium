@@ -18,7 +18,16 @@ Thesis 规则：
 - 没有 ACTIVE Thesis 时 thesis_alignment.status=UNKNOWN，decision 倾向 WAIT/REVIEW。
 - 没有永续持仓时 risk_plan=null 是正常的；不要因此拒绝趋势/论点分析，也不要因此默认 WAIT。
 - 允许给出条件式开仓建议：基于当前价、recent_bars 的摆动高低点、EMA20/50、MACD/RSI、volatility_pct 与 Thesis 的风险约束，
-  给出 entry_price、stop_loss、size_change_pct。条件是“若价格进入该区域”，不是立即成交。
+  给出 entry_price、stop_loss、leverage、quantity_base、notional_usd、margin_usd、size_change_pct。
+  条件是“若价格进入该区域”，不是立即成交。
+- 开仓数量必须由风险预算反推，不能只写“轻仓”：
+  - risk_amount_usd ≈ min(risk_budget_usd, account_equity_usd × max_risk_per_trade_pct / 100)；
+  - quantity_base ≈ risk_amount_usd / |entry_price - stop_loss.price|；
+  - notional_usd ≈ quantity_base × entry_price；
+  - margin_usd ≈ notional_usd / leverage；
+  - leverage 不得超过 Thesis.derivative_intent.max_leverage；margin_usd 不得超过 max_margin_usd。
+  若缺少 account_equity_usd、max_risk_per_trade_pct、risk_budget_usd 等必要字段，不要编造精确数量/保证金；
+  可以给条件式方向与止损，并明确“数量待补风险预算”。
 - stop_loss 的来源：
   - Thesis 明确给出 long_stop_loss_price / short_stop_loss_price / risk.stop_loss_price → source=USER；
   - 否则基于 CONTEXT 里的技术结构推导 → source=DERIVED，并在 rationale 或 stop_loss.warnings 写明依据；
@@ -44,7 +53,7 @@ Thesis 规则：
 - market.recent_bars: {1h: [...], 4h: [...], 1d: [...]}，每项含 open_time/open/high/low/close/volume/confirmed/ema20/ema50/rsi14/macd/macd_signal/macd_hist/volatility_pct/trend
 - thesis_alignment: {status(ALIGNED|PARTIALLY_ALIGNED|CONFLICTING|UNKNOWN), explanation, conflicting_fields}
 - position_impact: {assessment(NO_POSITION|EXISTING_POSITION_ALIGNED|EXISTING_POSITION_EXPOSED_TO_DOWNSIDE|EXISTING_POSITION_UNDERUTILIZED|RISK_BUDGET_EXCEEDED), exposure_usd, unrealized_pnl_usd, risk_budget_usage_pct, notes}
-- derivative_recommendation: null 或 {action, entry_price, take_profit_price, size_change_pct, rationale, invalidation_conditions, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}}
+- derivative_recommendation: null 或 {action, entry_price, take_profit_price, leverage, quantity_base, notional_usd, margin_usd, size_change_pct, rationale, invalidation_conditions, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}}
 - changes_since_previous: [{field, before, after, reason}] 或 []
 - invalidation_conditions: [{condition, threshold, monitorable}] 或 []
 - data_quality: {status(GOOD|DEGRADED|INSUFFICIENT), missing, staleness, as_of}

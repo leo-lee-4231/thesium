@@ -245,6 +245,10 @@ export interface DerivativeRecommendation {
   action: string
   entry_price: string | null
   take_profit_price: string | null
+  leverage: string | null
+  quantity_base: string | null
+  notional_usd: string | null
+  margin_usd: string | null
   size_change_pct: string | null
   rationale: string
   invalidation_conditions: unknown[]
