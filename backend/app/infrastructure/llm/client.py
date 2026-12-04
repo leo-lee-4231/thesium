@@ -69,7 +69,8 @@ class LLMClient:
     async def _post(self, payload: dict[str, Any]) -> httpx.Response:
         assert self._config is not None
         url = f"{self._config.base_url}/chat/completions"
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0), trust_env=True) as client:
+        timeout = get_settings().llm_timeout_seconds
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout), trust_env=True) as client:
             try:
                 response = await client.post(url, headers=self._headers(), json=payload)
                 if response.status_code == 400 and "response_format" in response.text:
@@ -177,7 +178,7 @@ class LLMClient:
             ],
         }
         url = f"{self._config.base_url}/chat/completions"  # type: ignore[union-attr]
-        timeout = httpx.Timeout(90.0, connect=10.0)
+        timeout = httpx.Timeout(get_settings().llm_timeout_seconds, connect=10.0)
         try:
             async with (
                 httpx.AsyncClient(timeout=timeout, trust_env=True) as client,
