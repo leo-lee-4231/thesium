@@ -1,3 +1,4 @@
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -99,6 +100,8 @@ class StopLossPlan(BaseModel):
 class DerivativeRecommendation(BaseModel):
     model_config = ConfigDict(extra="ignore")
     action: DerivativeAction
+    entry_price: str | None = None
+    take_profit_price: str | None = None
     size_change_pct: str | None = None
     rationale: str = ""
     invalidation_conditions: list[Any] = Field(default_factory=list)
@@ -138,6 +141,15 @@ class DecisionOutput(BaseModel):
     notification_recommendation: NotificationRecommendation = Field(
         default_factory=NotificationRecommendation
     )
+
+
+def _decimal(value: object) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def validate_decision(
@@ -190,5 +202,13 @@ def validate_decision(
             errors.append(
                 "stop_loss is required for OPEN_LONG/OPEN_SHORT/INCREASE_LONG/INCREASE_SHORT"
             )
+
+        entry = _decimal(recommendation.entry_price)
+        stop = _decimal(recommendation.stop_loss.price) if recommendation.stop_loss else None
+        if entry is not None and stop is not None:
+            if action in {"OPEN_LONG", "INCREASE_LONG"} and stop >= entry:
+                errors.append("OPEN_LONG/INCREASE_LONG stop_loss must be below entry_price")
+            if action in {"OPEN_SHORT", "INCREASE_SHORT"} and stop <= entry:
+                errors.append("OPEN_SHORT/INCREASE_SHORT stop_loss must be above entry_price")
 
     return errors

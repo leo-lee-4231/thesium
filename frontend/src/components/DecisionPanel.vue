@@ -136,6 +136,12 @@ onMounted(() => {
           <strong>{{ latest.derivative_recommendation.action }}</strong>
         </header>
         <p class="muted">{{ latest.derivative_recommendation.rationale }}</p>
+        <div v-if="latest.derivative_recommendation.entry_price" class="stop-loss-box">
+          <span>入场 {{ latest.derivative_recommendation.entry_price }}</span>
+          <span v-if="latest.derivative_recommendation.take_profit_price" class="mono">
+            目标 {{ latest.derivative_recommendation.take_profit_price }}
+          </span>
+        </div>
         <div v-if="latest.derivative_recommendation.stop_loss" class="stop-loss-box">
           <span>止损 {{ latest.derivative_recommendation.stop_loss.price }}</span>
           <span class="mono">

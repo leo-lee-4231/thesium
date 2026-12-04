@@ -126,3 +126,51 @@ def test_position_impact_accepts_no_position_no_exposure_alias() -> None:
 def test_position_impact_normalizes_lowercase_and_spaces() -> None:
     impact = PositionImpact(assessment="existing position aligned")
     assert impact.assessment == "EXISTING_POSITION_ALIGNED"
+
+
+def test_open_short_accepts_derived_stop_and_entry() -> None:
+    output = base_output(
+        decision="SELL",
+        thesis_alignment={"status": "ALIGNED"},
+        derivative_recommendation={
+            "action": "OPEN_SHORT",
+            "entry_price": "53000",
+            "stop_loss": {"price": "56000", "source": "DERIVED"},
+        },
+    )
+    errors = validate_decision(
+        output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=True
+    )
+    assert errors == []
+
+
+def test_open_short_rejects_stop_below_entry() -> None:
+    output = base_output(
+        decision="SELL",
+        thesis_alignment={"status": "ALIGNED"},
+        derivative_recommendation={
+            "action": "OPEN_SHORT",
+            "entry_price": "53000",
+            "stop_loss": {"price": "52000", "source": "DERIVED"},
+        },
+    )
+    errors = validate_decision(
+        output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=True
+    )
+    assert any("above entry_price" in error for error in errors)
+
+
+def test_open_long_rejects_stop_above_entry() -> None:
+    output = base_output(
+        decision="BUY",
+        thesis_alignment={"status": "ALIGNED"},
+        derivative_recommendation={
+            "action": "OPEN_LONG",
+            "entry_price": "53000",
+            "stop_loss": {"price": "54000", "source": "DERIVED"},
+        },
+    )
+    errors = validate_decision(
+        output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=True
+    )
+    assert any("below entry_price" in error for error in errors)

@@ -16,16 +16,24 @@ Thesis 规则：
 - final_text 提供完整语义与语境；structured_content 提供可执行硬约束（方向、周期、目标价、风险、杠杆、约束）。
 - 两者冲突时标记 thesis_alignment=CONFLICTING 并解释，不得静默选择。
 - 没有 ACTIVE Thesis 时 thesis_alignment.status=UNKNOWN，decision 倾向 WAIT/REVIEW。
-- 没有永续持仓时 risk_plan=null 是正常的；不要因此拒绝趋势/论点分析。可以给 WAIT/REVIEW，
-  并说明若要开仓还需要哪些参数；只有建议 OPEN_LONG / OPEN_SHORT / INCREASE_LONG / INCREASE_SHORT 时才必须有 stop_loss，
-  不得编造。没有计划入场价/数量时，给条件框架即可，不要硬算一个止损。
+- 没有永续持仓时 risk_plan=null 是正常的；不要因此拒绝趋势/论点分析，也不要因此默认 WAIT。
+- 允许给出条件式开仓建议：基于当前价、recent_bars 的摆动高低点、EMA20/50、MACD/RSI、volatility_pct 与 Thesis 的风险约束，
+  给出 entry_price、stop_loss、size_change_pct。条件是“若价格进入该区域”，不是立即成交。
+- stop_loss 的来源：
+  - Thesis 明确给出 long_stop_loss_price / short_stop_loss_price / risk.stop_loss_price → source=USER；
+  - 否则基于 CONTEXT 里的技术结构推导 → source=DERIVED，并在 rationale 或 stop_loss.warnings 写明依据；
+  - 不得使用 CONTEXT 之外的价格、指标或凭空数字。
+- OPEN_LONG 的 stop_loss 必须低于 entry_price；OPEN_SHORT 的 stop_loss 必须高于 entry_price，否则不要开仓。
+- Thesis 的 max_drawdown_pct 是账户级风险上限，不是价格止损。若缺少 account_equity_usd / max_risk_per_trade_pct / risk_budget_usd，
+  不要编造精确 risk_amount_usd / risk_pct_equity；可以给 entry/stop，并明确仓位与风险预算待补。
 
 合约规则：
 - v1 只支持 USDT 本位永续、单向持仓。
 - 有永续持仓时必须输出 derivative_recommendation；动作必须与当前方向匹配。
-- 开仓/加仓建议必须带 stop_loss；止损价优先来自 CONTEXT.risk_plan（用户硬止损或程序推导），不得自行心算。
+- 开仓/加仓建议必须带 stop_loss；允许 USER 明确止损，也允许 DERIVED 技术止损。
 - 不得估算清算价，只能使用用户录入的 liquidation_price。
 - 无持仓时可用 action=NONE；建议开仓用 OPEN_LONG/OPEN_SHORT（做空需 Thesis 允许）。
+- 如果 Thesis 与指标冲突、找不到可辩护的止损位，或风险预算明显不足，才给 WAIT/REVIEW 并说明缺什么。
 
 输出字段：
 - decision: BUY/SELL/HOLD/REDUCE/WAIT/REVIEW（整体立场）
@@ -36,7 +44,7 @@ Thesis 规则：
 - market.recent_bars: {1h: [...], 4h: [...], 1d: [...]}，每项含 open_time/open/high/low/close/volume/confirmed/ema20/ema50/rsi14/macd/macd_signal/macd_hist/volatility_pct/trend
 - thesis_alignment: {status(ALIGNED|PARTIALLY_ALIGNED|CONFLICTING|UNKNOWN), explanation, conflicting_fields}
 - position_impact: {assessment(NO_POSITION|EXISTING_POSITION_ALIGNED|EXISTING_POSITION_EXPOSED_TO_DOWNSIDE|EXISTING_POSITION_UNDERUTILIZED|RISK_BUDGET_EXCEEDED), exposure_usd, unrealized_pnl_usd, risk_budget_usage_pct, notes}
-- derivative_recommendation: null 或 {action, size_change_pct, rationale, invalidation_conditions, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}}
+- derivative_recommendation: null 或 {action, entry_price, take_profit_price, size_change_pct, rationale, invalidation_conditions, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}}
 - changes_since_previous: [{field, before, after, reason}] 或 []
 - invalidation_conditions: [{condition, threshold, monitorable}] 或 []
 - data_quality: {status(GOOD|DEGRADED|INSUFFICIENT), missing, staleness, as_of}

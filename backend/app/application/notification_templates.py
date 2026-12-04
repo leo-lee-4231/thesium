@@ -69,6 +69,10 @@ def _derivative_lines(decision: InvestmentDecision) -> list[str]:
     if not action or action == "NONE":
         return []
     lines = [f"合约建议：{action}"]
+    if recommendation.get("entry_price") is not None:
+        lines.append(f"建议入场：{recommendation['entry_price']}")
+    if recommendation.get("take_profit_price") is not None:
+        lines.append(f"目标价：{recommendation['take_profit_price']}")
     if recommendation.get("size_change_pct") is not None:
         lines.append(f"调整比例：{recommendation['size_change_pct']}%")
     if recommendation.get("rationale"):
