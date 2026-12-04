@@ -3,6 +3,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+
+def _numeric_string(value: object) -> object:
+    """LLMs often emit numeric JSON for decimal fields; normalize to strings."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float, Decimal)):
+        return str(value)
+    return value
+
+
 DecisionEnum = Literal["BUY", "SELL", "HOLD", "REDUCE", "WAIT", "REVIEW"]
 PriorityEnum = Literal["LOW", "NORMAL", "HIGH", "URGENT"]
 AlignmentEnum = Literal["ALIGNED", "PARTIALLY_ALIGNED", "CONFLICTING", "UNKNOWN"]
@@ -69,6 +79,11 @@ class PositionImpact(BaseModel):
     risk_budget_usage_pct: str | None = None
     notes: str | None = None
 
+    @field_validator("exposure_usd", "unrealized_pnl_usd", "risk_budget_usage_pct", mode="before")
+    @classmethod
+    def normalize_numeric_strings(cls, value: object) -> object:
+        return _numeric_string(value)
+
     @field_validator("assessment", mode="before")
     @classmethod
     def normalize_assessment(cls, value: object) -> object:
@@ -96,6 +111,11 @@ class StopLossPlan(BaseModel):
     distance_pct: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
+    @field_validator("price", "risk_amount_usd", "risk_pct_equity", "distance_pct", mode="before")
+    @classmethod
+    def normalize_numeric_strings(cls, value: object) -> object:
+        return _numeric_string(value)
+
 
 class DerivativeRecommendation(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -110,6 +130,20 @@ class DerivativeRecommendation(BaseModel):
     rationale: str = ""
     invalidation_conditions: list[Any] = Field(default_factory=list)
     stop_loss: StopLossPlan | None = None
+
+    @field_validator(
+        "entry_price",
+        "take_profit_price",
+        "leverage",
+        "quantity_base",
+        "notional_usd",
+        "margin_usd",
+        "size_change_pct",
+        mode="before",
+    )
+    @classmethod
+    def normalize_numeric_strings(cls, value: object) -> object:
+        return _numeric_string(value)
 
 
 class DataQuality(BaseModel):

@@ -174,3 +174,33 @@ def test_open_long_rejects_stop_above_entry() -> None:
         output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=True
     )
     assert any("below entry_price" in error for error in errors)
+
+
+def test_decision_accepts_numeric_trade_plan_values() -> None:
+    output = base_output(
+        derivative_recommendation={
+            "action": "OPEN_SHORT",
+            "entry_price": 53600,
+            "take_profit_price": 50000,
+            "leverage": 5,
+            "quantity_base": 0.464,
+            "notional_usd": 24870.4,
+            "margin_usd": 4974.08,
+            "size_change_pct": 100,
+            "stop_loss": {
+                "price": 54850,
+                "source": "DERIVED",
+                "risk_amount_usd": 580,
+                "risk_pct_equity": 10,
+                "distance_pct": 2.33,
+            },
+        }
+    )
+    recommendation = output.derivative_recommendation
+    assert recommendation is not None
+    assert recommendation.entry_price == "53600"
+    assert recommendation.leverage == "5"
+    assert recommendation.quantity_base == "0.464"
+    assert recommendation.stop_loss is not None
+    assert recommendation.stop_loss.price == "54850"
+    assert recommendation.stop_loss.risk_amount_usd == "580"
