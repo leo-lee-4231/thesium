@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -13,7 +14,10 @@ from app.application.llm_provider_service import LLMProviderService
 from app.application.market_service import MarketService
 from app.db.models import AgentRun, InvestmentDecision
 from app.domain.decision import DecisionOutput, validate_decision
+from app.domain.trade_plan import apply_trade_plan
 from app.infrastructure.llm.client import LLMClient, LLMError, LLMNotConfigured
+
+logger = logging.getLogger(__name__)
 
 
 class AgentError(Exception):
@@ -84,6 +88,12 @@ class AgentRuntime:
             )
             if errors:
                 raise AgentError("SCHEMA_INVALID", "; ".join(errors), run.id)
+            warnings = apply_trade_plan(output, thesis_content)
+            if warnings:
+                logger.info(
+                    "trade plan sized deterministically",
+                    extra={"run_id": str(run.id), "warnings": warnings},
+                )
         except AgentError as exc:
             await self._fail_run(run, exc.code, exc.message)
             raise
