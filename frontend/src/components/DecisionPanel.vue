@@ -12,6 +12,13 @@ const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 
 const latest = computed(() => decisions.value[0] ?? null)
+const trade = computed(() => latest.value?.derivative_recommendation ?? null)
+const tradeDistance = computed(() => {
+  const entry = Number(trade.value?.entry_price)
+  const stop = Number(trade.value?.stop_loss?.price)
+  if (!Number.isFinite(entry) || !Number.isFinite(stop)) return null
+  return Math.abs(entry - stop)
+})
 const llmMissing = computed(() => (error.value ?? '').includes('LLM_NOT_CONFIGURED'))
 const marketUnavailable = computed(() => (error.value ?? '').includes('MARKET_UNAVAILABLE'))
 const rateLimited = computed(() => (error.value ?? '').includes('RATE_LIMITED'))
@@ -25,6 +32,20 @@ function fmtDate(value: string): string {
 
 function decisionClass(value: string): string {
   return value.toLowerCase()
+}
+
+function fmtNumber(value: string | null | undefined, digits = 2): string {
+  if (value === null || value === undefined || value === '') return '—'
+  const number = Number(value)
+  if (!Number.isFinite(number)) return value
+  return number.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: digits,
+  })
+}
+
+function fmtQuantity(value: string | null | undefined): string {
+  return fmtNumber(value, 8)
 }
 
 async function load(): Promise<void> {
@@ -130,43 +151,70 @@ onMounted(() => {
         {{ latest.thesis_alignment.explanation }}
       </p>
 
-      <div v-if="latest.derivative_recommendation" class="derivative-plan">
+      <div v-if="trade" class="derivative-plan">
         <header>
-          <span class="card-kicker">Perpetual</span>
-          <strong>{{ latest.derivative_recommendation.action }}</strong>
+          <span class="card-kicker">Perpetual trade plan</span>
+          <strong :class="decisionClass(trade.action)">{{ trade.action }}</strong>
+          <span v-if="trade.leverage" class="ops-status">{{ fmtNumber(trade.leverage, 2) }}x</span>
         </header>
-        <p class="muted">{{ latest.derivative_recommendation.rationale }}</p>
-        <div v-if="latest.derivative_recommendation.entry_price" class="stop-loss-box">
-          <span>入场 {{ latest.derivative_recommendation.entry_price }}</span>
-          <span v-if="latest.derivative_recommendation.take_profit_price" class="mono">
-            目标 {{ latest.derivative_recommendation.take_profit_price }}
-          </span>
-          <span v-if="latest.derivative_recommendation.leverage" class="mono">
-            {{ latest.derivative_recommendation.leverage }}x
-          </span>
-          <span v-if="latest.derivative_recommendation.quantity_base" class="mono">
-            数量 {{ latest.derivative_recommendation.quantity_base }}
-          </span>
-          <span v-if="latest.derivative_recommendation.notional_usd" class="mono">
-            名义 {{ latest.derivative_recommendation.notional_usd }} USDT
-          </span>
-          <span v-if="latest.derivative_recommendation.margin_usd" class="mono">
-            保证金 {{ latest.derivative_recommendation.margin_usd }} USDT
-          </span>
+
+        <div class="trade-plan-grid">
+          <div>
+            <span>方向</span>
+            <strong>{{ trade.action }}</strong>
+          </div>
+          <div>
+            <span>入场</span>
+            <strong>{{ fmtNumber(trade.entry_price) }}</strong>
+          </div>
+          <div>
+            <span>止损</span>
+            <strong>
+              {{ fmtNumber(trade.stop_loss?.price) }}
+              <small v-if="trade.stop_loss?.source">{{ trade.stop_loss.source }}</small>
+            </strong>
+          </div>
+          <div>
+            <span>目标</span>
+            <strong>{{ fmtNumber(trade.take_profit_price) }}</strong>
+          </div>
+          <div>
+            <span>止损距离</span>
+            <strong>
+              {{ tradeDistance === null ? '—' : fmtNumber(String(tradeDistance)) }}
+              <small v-if="trade.stop_loss?.distance_pct">{{ trade.stop_loss.distance_pct }}%</small>
+            </strong>
+          </div>
+          <div>
+            <span>风险预算</span>
+            <strong>
+              {{ fmtNumber(trade.stop_loss?.risk_amount_usd) }} USDT
+              <small v-if="trade.stop_loss?.risk_pct_equity">
+                {{ trade.stop_loss.risk_pct_equity }}%
+              </small>
+            </strong>
+          </div>
+          <div>
+            <span>数量</span>
+            <strong>{{ fmtQuantity(trade.quantity_base) }} BTC</strong>
+          </div>
+          <div>
+            <span>名义仓位</span>
+            <strong>{{ fmtNumber(trade.notional_usd) }} USDT</strong>
+          </div>
+          <div>
+            <span>杠杆</span>
+            <strong>{{ fmtNumber(trade.leverage, 2) }}x</strong>
+          </div>
+          <div>
+            <span>保证金</span>
+            <strong>{{ fmtNumber(trade.margin_usd) }} USDT</strong>
+          </div>
         </div>
-        <div v-if="latest.derivative_recommendation.stop_loss" class="stop-loss-box">
-          <span>止损 {{ latest.derivative_recommendation.stop_loss.price }}</span>
-          <span class="mono">
-            {{ latest.derivative_recommendation.stop_loss.source }} ·
-            risk {{ latest.derivative_recommendation.stop_loss.risk_pct_equity ?? '—' }}%
-          </span>
-          <span
-            v-for="warning in latest.derivative_recommendation.stop_loss.warnings"
-            :key="warning"
-            class="warning-inline"
-          >
-            {{ warning }}
-          </span>
+
+        <p v-if="trade.rationale" class="trade-rationale">{{ trade.rationale }}</p>
+        <div v-if="trade.stop_loss?.warnings?.length" class="trade-warnings">
+          <span v-for="warning in trade.stop_loss.warnings" :key="warning">{{ warning }}</span>
         </div>
       </div>
 

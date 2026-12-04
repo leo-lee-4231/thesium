@@ -2662,3 +2662,64 @@ a {
     overflow-wrap: anywhere;
   }
 }
+
+.trade-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 12px;
+}
+
+.trade-plan-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(10, 14, 19, 0.35);
+}
+
+.trade-plan-grid span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.trade-plan-grid strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.trade-plan-grid small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.trade-rationale {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.trade-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  color: var(--amber);
+  font-size: 11px;
+}
+
+@media (max-width: 900px) {
+  .trade-plan-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
