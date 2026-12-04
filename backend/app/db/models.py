@@ -623,6 +623,7 @@ class Notification(Base):
     body_text: Mapped[str] = mapped_column(Text, nullable=False)
     body_html: Mapped[str] = mapped_column(Text, nullable=False)
     dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    actionable_key: Mapped[str | None] = mapped_column(String(64), index=True)
     triggered_rules: Mapped[list] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -51,6 +53,33 @@ def _preferences_from_row(row: NotificationPreference | None) -> Preferences:
     )
 
 
+def _actionable_plan(decision: InvestmentDecision) -> str | None:
+    def block(recommendation: dict | None) -> dict[str, object] | None:
+        if not recommendation:
+            return None
+        action = recommendation.get("action")
+        if not action or action in {"NONE", "HOLD"}:
+            return None
+        stop = recommendation.get("stop_loss") or {}
+        return {
+            "action": action,
+            "entry_price": recommendation.get("entry_price"),
+            "take_profit_price": recommendation.get("take_profit_price"),
+            "quantity_base": recommendation.get("quantity_base"),
+            "leverage": recommendation.get("leverage"),
+            "stop_price": stop.get("price"),
+        }
+
+    derivative = block(decision.derivative_recommendation)
+    spot = block(decision.spot_recommendation)
+    if derivative is None and spot is None:
+        return None
+    payload = {"decision": decision.decision, "derivative": derivative, "spot": spot}
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
 def _facts(decision: InvestmentDecision) -> DecisionFacts:
     thresholds: list[str] = []
     triggered: list[str] = []
@@ -73,6 +102,7 @@ def _facts(decision: InvestmentDecision) -> DecisionFacts:
         derivative_action=(decision.derivative_recommendation or {}).get("action"),
         invalidation_thresholds=tuple(thresholds),
         triggered_invalidations=tuple(triggered),
+        actionable_key=_actionable_plan(decision),
     )
 
 
@@ -205,6 +235,7 @@ class NotificationService:
                 alignment=row.alignment,
                 priority=row.priority,
                 created_at=row.created_at,
+                actionable_key=row.actionable_key,
             )
             for row in recent_rows
         ]
@@ -265,6 +296,7 @@ class NotificationService:
             body_text=body_text,
             body_html=body_html,
             dedupe_key=result.dedupe_key,
+            actionable_key=facts.actionable_key,
             triggered_rules=result.triggered_rules,
             reason=result.reason,
         )

@@ -27,6 +27,7 @@ class DecisionFacts:
     derivative_action: str | None = None
     invalidation_thresholds: tuple[str, ...] = ()
     triggered_invalidations: tuple[str, ...] = ()
+    actionable_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class NotificationHistoryItem:
     alignment: str
     priority: str
     created_at: datetime
+    actionable_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,7 @@ def dedupe_key(
             priority,
             facts.alignment,
             thresholds,
+            facts.actionable_key or "",
         ]
     )
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -191,6 +194,18 @@ def evaluate(
             key,
             override_reasons=override_reasons,
         )
+
+    if facts.actionable_key and facts.priority != "URGENT" and recent:
+        latest = max(recent, key=lambda item: item.created_at)
+        if latest.actionable_key == facts.actionable_key:
+            return PolicyResult(
+                False,
+                "开仓/卖出建议未变化，不重复通知",
+                priority,
+                key,
+                triggered_rules=triggers,
+                override_reasons=override_reasons,
+            )
 
     risk_only = (
         facts.position_assessment == "RISK_BUDGET_EXCEEDED"

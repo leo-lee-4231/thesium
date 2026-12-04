@@ -194,3 +194,46 @@ def test_dedupe_key_stable_and_threshold_sensitive() -> None:
     )
     assert first == second
     assert first != third
+
+
+def test_same_actionable_plan_is_not_repeated() -> None:
+    current = facts(
+        decision="SELL",
+        priority="HIGH",
+        alignment="PARTIALLY_ALIGNED",
+        actionable_key="plan-a",
+    )
+    recent = [
+        NotificationHistoryItem(
+            dedupe_key="old",
+            decision="SELL",
+            alignment="ALIGNED",
+            priority="HIGH",
+            created_at=datetime(2026, 11, 15, 8, 0, tzinfo=UTC),
+            actionable_key="plan-a",
+        )
+    ]
+    result = evaluate_facts(current, previous=facts(decision="HOLD"), recent=recent)
+    assert result.notify is False
+    assert "建议未变化" in result.reason
+
+
+def test_changed_actionable_plan_notifies() -> None:
+    current = facts(
+        decision="SELL",
+        priority="HIGH",
+        alignment="PARTIALLY_ALIGNED",
+        actionable_key="plan-b",
+    )
+    recent = [
+        NotificationHistoryItem(
+            dedupe_key="old",
+            decision="SELL",
+            alignment="ALIGNED",
+            priority="HIGH",
+            created_at=datetime(2026, 11, 15, 8, 0, tzinfo=UTC),
+            actionable_key="plan-a",
+        )
+    ]
+    result = evaluate_facts(current, previous=facts(decision="HOLD"), recent=recent)
+    assert result.notify is True
