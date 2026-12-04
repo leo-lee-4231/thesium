@@ -195,7 +195,7 @@ def evaluate(
             override_reasons=override_reasons,
         )
 
-    if facts.actionable_key and facts.priority != "URGENT" and recent:
+    if facts.actionable_key and recent:
         latest = max(recent, key=lambda item: item.created_at)
         if latest.actionable_key == facts.actionable_key:
             return PolicyResult(

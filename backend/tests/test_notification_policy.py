@@ -237,3 +237,25 @@ def test_changed_actionable_plan_notifies() -> None:
     ]
     result = evaluate_facts(current, previous=facts(decision="HOLD"), recent=recent)
     assert result.notify is True
+
+
+def test_same_actionable_plan_is_suppressed_even_if_urgent() -> None:
+    current = facts(
+        decision="SELL",
+        priority="URGENT",
+        alignment="PARTIALLY_ALIGNED",
+        actionable_key="plan-a",
+    )
+    recent = [
+        NotificationHistoryItem(
+            dedupe_key="old",
+            decision="SELL",
+            alignment="ALIGNED",
+            priority="HIGH",
+            created_at=datetime(2026, 11, 15, 8, 0, tzinfo=UTC),
+            actionable_key="plan-a",
+        )
+    ]
+    result = evaluate_facts(current, previous=facts(decision="HOLD"), recent=recent)
+    assert result.notify is False
+    assert "建议未变化" in result.reason
