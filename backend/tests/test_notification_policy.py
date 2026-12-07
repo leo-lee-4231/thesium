@@ -259,3 +259,16 @@ def test_same_actionable_plan_is_suppressed_even_if_urgent() -> None:
     result = evaluate_facts(current, previous=facts(decision="HOLD"), recent=recent)
     assert result.notify is False
     assert "建议未变化" in result.reason
+
+
+def test_incomplete_trade_plan_still_notifies_on_change() -> None:
+    current = facts(
+        decision="SELL",
+        priority="HIGH",
+        alignment="PARTIALLY_ALIGNED",
+        derivative_action="OPEN_SHORT",
+        actionable_key="plan-incomplete",
+        plan_incomplete=True,
+    )
+    result = evaluate_facts(current, previous=facts(decision="HOLD"))
+    assert result.notify is True

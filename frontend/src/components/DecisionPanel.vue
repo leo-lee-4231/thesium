@@ -148,6 +148,10 @@ onMounted(() => {
         </div>
       </div>
 
+      <p v-if="latest.data_quality.missing?.length" class="warning-inline">
+        计划不完整：{{ latest.data_quality.missing.join(' · ') }}；仅供观察，不建议直接执行；邮件仍会提醒变化。
+      </p>
+
       <p v-if="latest.thesis_alignment.explanation" class="muted">
         {{ latest.thesis_alignment.explanation }}
       </p>

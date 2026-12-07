@@ -28,6 +28,7 @@ class DecisionFacts:
     invalidation_thresholds: tuple[str, ...] = ()
     triggered_invalidations: tuple[str, ...] = ()
     actionable_key: str | None = None
+    plan_incomplete: bool = False
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class NotificationHistoryItem:
     priority: str
     created_at: datetime
     actionable_key: str | None = None
+    plan_incomplete: bool = False
 
 
 @dataclass(frozen=True)

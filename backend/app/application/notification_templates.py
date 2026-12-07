@@ -157,6 +157,7 @@ def build_notification(
     title = f"[Thesium] {asset.symbol} · {priority} · {label}（{time_label}）"
     quality = decision.data_quality or {}
     alignment = decision.thesis_alignment or {}
+    missing = [str(item) for item in (quality.get("missing") or [])]
 
     text_lines = [
         f"{label}：{decision.summary}",
@@ -165,6 +166,12 @@ def build_notification(
         f"{_fmt_confidence(decision.confidence)}（模型自评，非胜率）",
         f"与 Thesis 的关系：{alignment.get('status', 'UNKNOWN')}",
     ]
+    if missing:
+        text_lines.append(
+            "计划不完整："
+            + ", ".join(missing)
+            + "。以下建议仅供观察，不建议直接执行；等待下一轮补全。"
+        )
     if alignment.get("explanation"):
         text_lines.append(str(alignment["explanation"]))
     text_lines.extend(["", "支持证据：", *(_evidence_lines(decision.evidence_for) or ["- 无"]),
@@ -207,6 +214,12 @@ def build_notification(
     derivative_html = "".join(f"<li>{esc(line)}</li>" for line in derivative)
     invalidation_html = "".join(f"<li>{esc(line[2:])}</li>" for line in invalidations)
     detail_url = settings.web_base_url.rstrip("/") + "/products/" + asset.symbol.lower()
+    missing_html = (
+        f'<p style="color:#b45309"><strong>计划不完整：{esc(", ".join(missing))}</strong>。'
+        "以下建议仅供观察，不建议直接执行；等待下一轮补全。</p>"
+        if missing
+        else ""
+    )
     body_html = f"""<!doctype html>
 <html lang="zh-CN"><body style="font-family:system-ui,sans-serif;line-height:1.7;color:#1f2937">
 <h2 style="margin:0 0 8px">{esc(label)}</h2>
@@ -218,6 +231,7 @@ def build_notification(
 <h3>支持证据</h3><ul>{evidence_html}</ul>
 <h3>反面证据</h3><ul>{against_html}</ul>
 <h3>持仓影响</h3><p>{esc(_impact_line(decision))}</p>
+{missing_html}
 {('<h3>现货建议</h3><ul>' + spot_html + '</ul>') if spot else ''}
 {('<h3>合约建议</h3><ul>' + derivative_html + '</ul>') if derivative else ''}
 {('<h3>失效条件</h3><ul>' + invalidation_html + '</ul>') if invalidations else ''}
