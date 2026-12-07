@@ -104,7 +104,7 @@ class PositionImpact(BaseModel):
 
 class StopLossPlan(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    price: str
+    price: str | None = None
     source: Literal["USER", "DERIVED"]
     risk_amount_usd: str | None = None
     risk_pct_equity: str | None = None
@@ -224,6 +224,38 @@ def _decimal(value: object) -> Decimal | None:
         return None
 
 
+def repair_missing_stop(
+    output: DecisionOutput, thesis_content: dict[str, Any]
+) -> str | None:
+    """Fill from an explicit Thesis stop, otherwise downgrade the open to WAIT."""
+    recommendation = output.derivative_recommendation
+    if recommendation is None or recommendation.action not in {"OPEN_LONG", "OPEN_SHORT"}:
+        return None
+    if recommendation.stop_loss is not None and recommendation.stop_loss.price:
+        return None
+
+    intent = thesis_content.get("derivative_intent") or {}
+    risk = thesis_content.get("risk") or {}
+    explicit = (
+        intent.get("long_stop_loss_price")
+        if recommendation.action == "OPEN_LONG"
+        else intent.get("short_stop_loss_price")
+    ) or risk.get("stop_loss_price")
+    if explicit is not None and str(explicit).strip():
+        recommendation.stop_loss = StopLossPlan(
+            price=str(explicit).strip(),
+            source="USER",
+        )
+        return "filled missing stop from Thesis"
+
+    output.derivative_recommendation = None
+    if output.decision in {"BUY", "SELL"}:
+        output.decision = "WAIT"
+    note = "（模型未给出有效止损价，已降级为 WAIT）"
+    output.summary = (output.summary + note)[:500]
+    return "downgraded open to WAIT because stop price was missing"
+
+
 def validate_decision(
     output: DecisionOutput,
     *,
@@ -267,12 +299,11 @@ def validate_decision(
             if action == "OPEN_SHORT" and allow_short is False:
                 errors.append("thesis derivative_intent.allow_short=false forbids OPEN_SHORT")
 
-        if (
-            action in {"OPEN_LONG", "OPEN_SHORT", "INCREASE_LONG", "INCREASE_SHORT"}
-            and recommendation.stop_loss is None
+        if action in {"OPEN_LONG", "OPEN_SHORT", "INCREASE_LONG", "INCREASE_SHORT"} and (
+            recommendation.stop_loss is None or not recommendation.stop_loss.price
         ):
             errors.append(
-                "stop_loss is required for OPEN_LONG/OPEN_SHORT/INCREASE_LONG/INCREASE_SHORT"
+                "stop_loss.price is required for OPEN_LONG/OPEN_SHORT/INCREASE_LONG/INCREASE_SHORT"
             )
 
         entry = _decimal(recommendation.entry_price)

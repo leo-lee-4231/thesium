@@ -3,6 +3,7 @@ from app.domain.decision import (
     Evidence,
     PositionImpact,
     StopLossPlan,
+    repair_missing_stop,
     validate_decision,
 )
 
@@ -224,3 +225,39 @@ def test_stop_loss_warnings_accept_single_string() -> None:
 def test_stop_loss_warnings_accept_none() -> None:
     stop = StopLossPlan(price="52000", source="DERIVED", warnings=None)  # type: ignore[arg-type]
     assert stop.warnings == []
+
+
+def test_missing_stop_is_filled_from_thesis() -> None:
+    output = base_output(
+        decision="SELL",
+        derivative_recommendation={
+            "action": "OPEN_SHORT",
+            "entry_price": "54000",
+            "stop_loss": {"price": None, "source": "DERIVED"},
+        },
+    )
+    result = repair_missing_stop(
+        output, {"derivative_intent": {"short_stop_loss_price": "57000"}}
+    )
+    assert result == "filled missing stop from Thesis"
+    recommendation = output.derivative_recommendation
+    assert recommendation is not None
+    assert recommendation.stop_loss is not None
+    assert recommendation.stop_loss.price == "57000"
+    assert recommendation.stop_loss.source == "USER"
+
+
+def test_missing_stop_without_thesis_fallback_downgrades_to_wait() -> None:
+    output = base_output(
+        decision="SELL",
+        derivative_recommendation={
+            "action": "OPEN_SHORT",
+            "entry_price": "54000",
+            "stop_loss": {"price": None, "source": "DERIVED"},
+        },
+    )
+    result = repair_missing_stop(output, {})
+    assert result == "downgraded open to WAIT because stop price was missing"
+    assert output.decision == "WAIT"
+    assert output.derivative_recommendation is None
+    assert "降级为 WAIT" in output.summary

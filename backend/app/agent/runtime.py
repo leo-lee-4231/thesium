@@ -13,7 +13,7 @@ from app.agent.prompts import SYSTEM_PROMPT, monitor_user_prompt
 from app.application.llm_provider_service import LLMProviderService
 from app.application.market_service import MarketService
 from app.db.models import AgentRun, InvestmentDecision
-from app.domain.decision import DecisionOutput, validate_decision
+from app.domain.decision import DecisionOutput, repair_missing_stop, validate_decision
 from app.domain.trade_plan import apply_trade_plan
 from app.infrastructure.llm.client import LLMClient, LLMError, LLMNotConfigured
 
@@ -79,6 +79,9 @@ class AgentRuntime:
             derivative_state = (ctx.derivative_position or {}).get("state") or {}
             thesis_content = (thesis.structured_content or {}) if thesis else {}
             derivative_intent = thesis_content.get("derivative_intent") or {}
+            repair = repair_missing_stop(output, thesis_content)
+            if repair:
+                logger.warning("decision stop repaired: %s", repair, extra={"run_id": str(run.id)})
             errors = validate_decision(
                 output,
                 has_thesis=thesis is not None,
