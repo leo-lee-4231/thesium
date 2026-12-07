@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import {
   api,
@@ -57,6 +57,7 @@ const derivativeIntent = computed<Record<string, unknown>>(
   () => (thesis.value?.structured_content?.derivative_intent as Record<string, unknown>) ?? {},
 )
 const perp = computed(() => portfolio.value?.derivative ?? null)
+const hasDerivative = computed(() => perp.value !== null)
 const liqDanger = computed(() => {
   const value = perp.value?.metrics.liq_distance_pct
   return value !== null && value !== undefined && Number(value) < 10
@@ -110,6 +111,11 @@ async function load(): Promise<void> {
     thesis.value = thesisResult
     spotEvents.value = spotEventResult.slice(0, 5)
     derivativeEvents.value = derivativeEventResult.slice(0, 5)
+    const state = portfolioResult.derivative?.state
+    if (state) {
+      perpSide.value = state.side === 'SHORT' ? 'SHORT' : 'LONG'
+      if (perpKind.value === 'OPEN') perpKind.value = 'INCREASE'
+    }
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '持仓加载失败'
   } finally {
@@ -236,6 +242,12 @@ async function submitDerivative(): Promise<void> {
     submitting.value = false
   }
 }
+
+watch([tab, hasDerivative], () => {
+  if (tab.value === 'perp' && hasDerivative.value && perpKind.value === 'OPEN') {
+    perpKind.value = 'INCREASE'
+  }
+})
 
 onMounted(() => {
   void load()
@@ -370,11 +382,17 @@ onMounted(() => {
           `derivative` 是真实永续持仓；`risk_plan` 由程序根据持仓 + Thesis 风险参数计算，不是手填字段。
           开仓前可先用「计算建议止损」预览。
         </p>
+        <p v-if="hasDerivative" class="notice">
+          已有 {{ perp?.state.side }} 持仓。再次买入请选「加仓」，系统会合并为一条净持仓并重算均价；
+          要修改整体持仓用「修正持仓」，要清空用「平仓」。单笔历史事件目前不可编辑或删除。
+        </p>
         <label class="form-field">
           <span>动作</span>
           <select v-model="perpKind">
-            <option value="OPEN">开仓</option>
-            <option value="INCREASE">加仓</option>
+            <option value="OPEN" :disabled="hasDerivative">
+              开仓{{ hasDerivative ? '（已有持仓，请用加仓）' : '' }}
+            </option>
+            <option value="INCREASE">加仓（合并均价）</option>
             <option value="REDUCE">减仓</option>
             <option value="CLOSE">平仓</option>
             <option value="ADJUST_MARGIN">调整保证金</option>
