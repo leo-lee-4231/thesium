@@ -23,7 +23,7 @@ PARSE_SYSTEM = """你是投资论点结构化助手，不是投资顾问。
 draft 字段：schema_version, thesis_statement, purpose, time_horizon{short_term,medium_term,long_term},
 market_outlook{short_term,medium_term,long_term}, scenarios[], key_levels{support,resistance,watch},
 risk{account_equity_usd,max_drawdown_pct,max_position_pct,max_risk_per_trade_pct,max_concurrent_positions,risk_budget_usd,stop_loss_price,take_profit_price},
-position_intent{preferred_position_pct,allow_add,allow_reduce,avoid_full_exit},
+position_intent{preferred_position_pct,spot_target_pct,perp_target_margin_pct,allow_add,allow_reduce,avoid_full_exit},
 derivative_intent{allow_perpetual,allow_short,max_leverage,max_margin_usd,min_liquidation_buffer_pct,long_stop_loss_price,short_stop_loss_price},
 constraints[], open_questions[], notes。
 枚举：time_horizon 用 DAYS/WEEKS/MONTHS/YEARS；outlook 用 BULLISH/NEUTRAL/BEARISH/UNCERTAIN；
@@ -36,7 +36,10 @@ scenario.direction 用 UP/DOWN/RANGE；scenario.time_horizon 用 SHORT_TERM/MEDI
 - “支撑/压力/阻力/关键位” → key_levels.support / resistance / watch。
 - “最多亏/能承受/回撤不超过” → risk.max_drawdown_pct（如果明确是单笔，才写 max_risk_per_trade_pct）。
 - “可用本金/我拿/我准备用” → risk.account_equity_usd；“最多用多少保证金” → derivative_intent.max_margin_usd。
-- “全量/几成仓位/先买多少” → position_intent.preferred_position_pct；“轻仓”等模糊词不要量化成具体数字，写进 open_questions 或 notes。
+- “全量/几成仓位/先买多少”要区分市场：明确说“买现货/现货几成”才写 position_intent.spot_target_pct；
+  明确说“永续保证金几成/用多少保证金做合约”才写 position_intent.perp_target_margin_pct；
+  含糊的“全仓/全量”不要猜成具体市场或数字，写进 notes/open_questions。
+  “轻仓”等模糊词不要量化成具体数字，写进 open_questions 或 notes。
 - “杠杆最多几倍” → derivative_intent.max_leverage；“允许做空/不做空” → derivative_intent.allow_short；“不碰合约/只做现货” → derivative_intent.allow_perpetual=false。
 - “跌破 XX 就不买/失效” → scenarios[].invalidation 或 constraints，不要直接当成成交后止损价；只有用户明确说“止损/挂止损单”才写入 risk.stop_loss_price。
 

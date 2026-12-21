@@ -198,9 +198,26 @@ def _allocation_lines(context: dict[str, Any] | None) -> list[str]:
         f"{_fmt(allocation.get('remaining_capital_usd'))} USDT",
         f"- 可建议市场：{', '.join(allocation.get('allowed_market_types') or [])}",
     ]
+    if allocation.get("spot_target_pct") is not None:
+        lines.append(
+            f"- 现货目标：{_fmt(allocation.get('spot_target_pct'))}% · "
+            f"{_fmt(allocation.get('spot_target_capital_usd'))} USDT；"
+            f"剩余 {_fmt(allocation.get('spot_remaining_capital_usd'))} USDT"
+        )
+    if allocation.get("perp_target_margin_pct") is not None:
+        lines.append(
+            f"- 永续保证金目标：{_fmt(allocation.get('perp_target_margin_pct'))}% · "
+            f"{_fmt(allocation.get('perp_target_capital_usd'))} USDT；"
+            f"剩余 {_fmt(allocation.get('perp_remaining_capital_usd'))} USDT"
+        )
     if allocation.get("remaining_risk_budget_usd") is not None:
         lines.append(
             f"- 剩余风险预算：{_fmt(allocation.get('remaining_risk_budget_usd'))} USDT"
+        )
+    if allocation.get("per_trade_risk_cap_usd") is not None:
+        lines.append(
+            f"- 单笔风险上限：{_fmt(allocation.get('per_trade_risk_cap_usd'))} USDT"
+            f"（规则：{allocation.get('risk_budget_rule') or '—'}）"
         )
     for warning in allocation.get("warnings") or []:
         lines.append(f"- 注意：{warning}")

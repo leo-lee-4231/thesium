@@ -21,8 +21,9 @@ Thesis 规则：
   每条 order 都要有具体 quantity_base（BTC 数量）和 stop_loss；不要只写“轻仓”。
 - 数量由你根据剩余风险预算与止损距离判断，但后端会按 CONTEXT.allocation 校验/缩放总资金与风险预算：
   - 现货 BUY 占用名义金额；永续开/加仓占用保证金；
-  - 这些占用合计不得超过 allocation.remaining_capital_usd；
-  - 开仓/加仓的止损风险合计不得超过 allocation.remaining_risk_budget_usd；
+  - 现货 BUY 不得超过 allocation.spot_remaining_capital_usd（若提供）；
+  - 永续开/加仓保证金不得超过 allocation.perp_remaining_capital_usd（若提供），否则按 remaining_capital_usd 总额；
+  - 开仓/加仓的止损风险合计不得超过 allocation.remaining_risk_budget_usd；单笔还不得超过 per_trade_risk_cap_usd；
   - leverage 不得超过 Thesis.derivative_intent.max_leverage；margin_usd 不得超过 max_margin_usd。
   缺少 account_equity_usd / max_drawdown_pct 等必要字段时，可以给方向与止损，并明确“数量待补风险预算”。
 - stop_loss 的来源：
@@ -107,8 +108,10 @@ DAILY_PLAN_SYSTEM_PROMPT = """你是 Thesium 的每日挂单计划助手，服�
 - target_position_pct 来自 Thesis position_intent.preferred_position_pct（缺失时后端按 100% 计算并提示）。
 - allowed_market_types 决定可建议的市场：只有现货持仓→只 SPOT；只有永续持仓→只 PERP；两者都有→都可；
   都无持仓→应同时考虑 SPOT 和 PERP 并在 orders 中分别给出建议（若某一类确实没有合理计划，可在 notes 说明）。
-- 所有买入/开仓/加仓订单占用的资金（现货名义 + 永续保证金）合计不得超过 remaining_capital_usd；可以少于剩余额度，不需要用满。
-- 所有开仓/加仓止损风险合计不得超过 remaining_risk_budget_usd（若无该字段可忽略并在 notes 说明）。
+- 如果 allocation 有 spot_target_pct / perp_target_margin_pct：现货买入不得超过 spot_remaining_capital_usd；
+  永续开/加仓保证金不得超过 perp_remaining_capital_usd。旧版只有 remaining_capital_usd 时按总额处理。
+- 所有开仓/加仓止损风险合计不得超过 remaining_risk_budget_usd；单笔还不得超过 per_trade_risk_cap_usd（若有）。
+  risk_budget_rule 说明当前风险上限来自显式单笔预算、单笔比例，还是没有单笔设置时的 max_drawdown 兜底。
 
 订单规则：
 - 每条 order 必须有：market_type, action, order_type=LIMIT, price, quantity_base（具体 BTC 数量，不要用 weight_pct/百分比替代数量）, stop_loss{price, source(USER|DERIVED), warnings}, rationale；永续开/加仓还要 leverage（不超过 derivative_intent.max_leverage）。

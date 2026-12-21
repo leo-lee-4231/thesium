@@ -173,3 +173,66 @@ def test_apply_order_plan_scales_perp_margin_and_caps_leverage() -> None:
     assert float(order.margin_usd) <= 4350
     assert any("max_leverage" in warning for warning in warnings)
     assert any("remaining capital" in warning for warning in warnings)
+
+
+def test_split_targets_report_separate_budgets() -> None:
+    content = {
+        "risk": {"account_equity_usd": "5800", "max_drawdown_pct": "10"},
+        "position_intent": {
+            "spot_target_pct": "50",
+            "perp_target_margin_pct": "50",
+        },
+        "derivative_intent": {"max_leverage": "5", "max_margin_usd": "5800"},
+    }
+    allocation = allocation_summary(SimpleNamespace(structured_content=content), spot(), None, None)
+    assert allocation["target_source"] == "spot_perp_split"
+    assert allocation["spot_target_capital_usd"] == "2900"
+    assert allocation["perp_target_capital_usd"] == "2900"
+    assert allocation["spot_remaining_capital_usd"] == "2900"
+    assert allocation["perp_remaining_capital_usd"] == "2900"
+    assert allocation["remaining_capital_usd"] == "5800"
+
+
+def test_allocation_reports_risk_rule_and_per_trade_cap() -> None:
+    content = thesis().structured_content
+    content["risk"]["max_risk_per_trade_pct"] = "2"
+    allocation = allocation_summary(SimpleNamespace(structured_content=content), spot(), None, None)
+    assert allocation["risk_budget_rule"] == "explicit_trade_pct"
+    assert allocation["per_trade_risk_cap_usd"] == "116"
+
+
+def test_order_plan_uses_per_market_budgets_and_per_trade_cap() -> None:
+    spot_order = TradeOrder(
+        market_type="SPOT",
+        action="BUY",
+        order_type="LIMIT",
+        price="50000",
+        quantity_base="0.1",
+        stop_loss={"price": "47000", "source": "DERIVED"},
+    )
+    perp_order = TradeOrder(
+        market_type="PERP",
+        action="OPEN_LONG",
+        order_type="LIMIT",
+        price="50000",
+        quantity_base="0.3",
+        leverage="5",
+        stop_loss={"price": "47000", "source": "DERIVED"},
+    )
+    allocation = {
+        "remaining_capital_usd": "5800",
+        "spot_remaining_capital_usd": "1000",
+        "perp_remaining_capital_usd": "1000",
+        "remaining_risk_budget_usd": "580",
+        "per_trade_risk_cap_usd": "116",
+    }
+    content = thesis().structured_content
+    apply_order_plan(
+        [spot_order, perp_order], content, allocation=allocation
+    )
+    assert spot_order.notional_usd == "1000.00"
+    assert float(perp_order.margin_usd or 0) <= 1000
+    assert spot_order.stop_loss is not None
+    assert float(spot_order.stop_loss.risk_amount_usd or 0) <= 116
+    assert perp_order.stop_loss is not None
+    assert float(perp_order.stop_loss.risk_amount_usd or 0) <= 116

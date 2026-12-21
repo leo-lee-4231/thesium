@@ -2748,3 +2748,43 @@ a {
 .advanced-details[open] > summary {
   margin-bottom: 10px;
 }
+
+.field-span {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.risk-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.risk-preview-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(10, 14, 19, 0.3);
+}
+
+.risk-preview-grid span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.risk-preview-grid strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .risk-preview-grid {
+    grid-template-columns: 1fr;
+  }
+}

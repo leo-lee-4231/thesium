@@ -240,9 +240,19 @@ def apply_order_plan(
 
     remaining_capital = None
     remaining_risk = None
+    remaining_by_market: dict[str, Decimal] = {}
+    per_trade_cap = None
     if allocation:
         remaining_capital = _decimal(allocation.get("remaining_capital_usd"))
         remaining_risk = _decimal(allocation.get("remaining_risk_budget_usd"))
+        per_trade_cap = _decimal(allocation.get("per_trade_risk_cap_usd"))
+        for market, key in (
+            ("SPOT", "spot_remaining_capital_usd"),
+            ("PERP", "perp_remaining_capital_usd"),
+        ):
+            value = _decimal(allocation.get(key))
+            if value is not None:
+                remaining_by_market[market] = value
     if remaining_risk is None and equity is not None:
         remaining_risk = _remaining_risk(derivative_position, None, thesis_content)
 
@@ -307,13 +317,18 @@ def apply_order_plan(
                 f"quantity reduced to respect max_margin_usd={_fmt(max_margin, _USD_QUANT)}"
             )
 
-        # Cap by remaining capital budget.
-        if consumes_capital and cost is not None and remaining_capital is not None:
-            if remaining_capital <= 0:
+        # Cap by the market-specific budget when available, otherwise total capital.
+        market_available = (
+            remaining_by_market.get(order.market_type)
+            if remaining_by_market
+            else remaining_capital
+        )
+        if consumes_capital and cost is not None and market_available is not None:
+            if market_available <= 0:
                 warnings.append(f"no remaining capital for order action={action}")
                 continue
-            if cost > remaining_capital:
-                scale = remaining_capital / cost
+            if cost > market_available:
+                scale = market_available / cost
                 quantity *= scale
                 notional, margin = _order_amounts(quantity, price, is_perp, leverage)
                 cost = notional if order.market_type == "SPOT" else margin
@@ -327,13 +342,18 @@ def apply_order_plan(
             else None
         )
 
-        # Cap by remaining risk budget.
-        if action in _RISK_ACTIONS and risk_amount is not None and remaining_risk is not None:
-            if remaining_risk <= 0:
+        # Cap by remaining risk budget and by the per-trade risk cap if present.
+        risk_cap = remaining_risk
+        if per_trade_cap is not None and risk_cap is not None:
+            risk_cap = min(risk_cap, per_trade_cap)
+        elif per_trade_cap is not None:
+            risk_cap = per_trade_cap
+        if action in _RISK_ACTIONS and risk_amount is not None and risk_cap is not None:
+            if risk_cap <= 0:
                 warnings.append(f"no remaining risk budget for action={action}")
                 continue
-            if risk_amount > remaining_risk:
-                scale = remaining_risk / risk_amount
+            if risk_amount > risk_cap:
+                scale = risk_cap / risk_amount
                 quantity *= scale
                 notional, margin = _order_amounts(quantity, price, is_perp, leverage)
                 cost = notional if order.market_type == "SPOT" else margin
@@ -342,10 +362,15 @@ def apply_order_plan(
                     f"order quantity scaled to remaining risk budget: action={action}"
                 )
 
-        if consumes_capital and cost is not None and remaining_capital is not None:
-            remaining_capital -= cost
+        if consumes_capital and cost is not None:
+            if order.market_type in remaining_by_market:
+                remaining_by_market[order.market_type] = max(
+                    Decimal("0"), remaining_by_market[order.market_type] - cost
+                )
+            if remaining_capital is not None:
+                remaining_capital = max(Decimal("0"), remaining_capital - cost)
         if action in _RISK_ACTIONS and risk_amount is not None and remaining_risk is not None:
-            remaining_risk -= risk_amount
+            remaining_risk = max(Decimal("0"), remaining_risk - risk_amount)
 
         order.quantity_base = _fmt(quantity, _QTY_QUANT)
         order.notional_usd = _fmt(notional, _USD_QUANT)

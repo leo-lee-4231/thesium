@@ -68,6 +68,8 @@ class RiskProfile(BaseModel):
 class PositionIntent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preferred_position_pct: str | None = None
+    spot_target_pct: str | None = None
+    perp_target_margin_pct: str | None = None
     allow_add: bool | None = None
     allow_reduce: bool | None = None
     avoid_full_exit: bool | None = None
@@ -313,6 +315,8 @@ def normalize_draft(draft: Any) -> dict[str, Any]:
     position_raw = _as_dict(data.get("position_intent"))
     data["position_intent"] = {
         "preferred_position_pct": _as_str(position_raw.get("preferred_position_pct")),
+        "spot_target_pct": _as_str(position_raw.get("spot_target_pct")),
+        "perp_target_margin_pct": _as_str(position_raw.get("perp_target_margin_pct")),
         "allow_add": _as_bool(position_raw.get("allow_add")),
         "allow_reduce": _as_bool(position_raw.get("allow_reduce")),
         "avoid_full_exit": _as_bool(position_raw.get("avoid_full_exit")),

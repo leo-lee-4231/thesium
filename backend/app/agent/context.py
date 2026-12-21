@@ -233,18 +233,31 @@ def allocation_summary(
 
     Basis: account equity from Thesis risk. Spot allocation is market value;
     perpetual allocation is margin (notional and leverage are reported separately).
+    Target allocation supports separate spot/perp percentages, with the old
+    preferred_position_pct kept as a fallback.
     """
     content = (thesis.structured_content or {}) if thesis else {}
     risk = content.get("risk") or {}
     intent = content.get("position_intent") or {}
     equity = _decimal(risk.get("account_equity_usd"))
-    target_pct = _decimal(intent.get("preferred_position_pct"))
-    target_source = "thesis"
+    spot_target_pct = _decimal(intent.get("spot_target_pct"))
+    perp_target_pct = _decimal(intent.get("perp_target_margin_pct"))
+    legacy_target_pct = _decimal(intent.get("preferred_position_pct"))
+    split_targets = spot_target_pct is not None or perp_target_pct is not None
     warnings: list[str] = []
-    if target_pct is None:
+
+    if split_targets:
+        spot_target_pct = spot_target_pct or Decimal("0")
+        perp_target_pct = perp_target_pct or Decimal("0")
+        target_pct = spot_target_pct + perp_target_pct
+        target_source = "spot_perp_split"
+    elif legacy_target_pct is not None:
+        target_pct = legacy_target_pct
+        target_source = "legacy_preferred_position_pct"
+    else:
         target_pct = Decimal("100")
         target_source = "default_100"
-        warnings.append("position_intent.preferred_position_pct missing; assuming 100%")
+        warnings.append("position_intent target pct missing; assuming 100%")
 
     spot_state = spot_position.get("state") or {}
     spot_metrics = spot_position.get("metrics") or {}
@@ -263,21 +276,62 @@ def allocation_summary(
     target_capital: Decimal | None = None
     remaining: Decimal | None = None
     remaining_pct: Decimal | None = None
+    spot_target_capital: Decimal | None = None
+    spot_remaining: Decimal | None = None
+    perp_target_capital: Decimal | None = None
+    perp_remaining: Decimal | None = None
+
     if equity is not None and equity > 0:
         current_pct = allocated / equity * Decimal("100")
         target_capital = equity * target_pct / Decimal("100")
-        remaining = max(Decimal("0"), target_capital - allocated)
+        if split_targets:
+            spot_target_capital = equity * spot_target_pct / Decimal("100")
+            perp_target_capital = equity * perp_target_pct / Decimal("100")
+            spot_remaining = max(Decimal("0"), spot_target_capital - spot_value)
+            perp_remaining = max(Decimal("0"), perp_target_capital - perp_margin)
+            remaining = spot_remaining + perp_remaining
+        else:
+            remaining = max(Decimal("0"), target_capital - allocated)
         remaining_pct = remaining / equity * Decimal("100")
     else:
         warnings.append("risk.account_equity_usd missing; capital allocation cannot be computed")
 
+    if target_pct > Decimal("100"):
+        warnings.append("total target allocation exceeds 100% of account equity")
+
+    # Available markets: existing positions must remain editable; with no
+    # position only markets with a positive target budget are suggested.
     allowed: list[str] = []
     if spot_qty > 0:
         allowed.append("SPOT")
     if perp_qty > 0:
         allowed.append("PERP")
     if not allowed:
-        allowed = ["SPOT", "PERP"]
+        if split_targets:
+            if spot_target_pct > 0:
+                allowed.append("SPOT")
+            if perp_target_pct > 0:
+                allowed.append("PERP")
+        if not allowed:
+            allowed = ["SPOT", "PERP"]
+
+    remaining_risk = _remaining_risk_budget(thesis, derivative_position, risk_plan_value)
+    risk_budget_usd = _decimal(risk.get("risk_budget_usd"))
+    per_trade_pct = _decimal(risk.get("max_risk_per_trade_pct"))
+    account_risk_budget = (
+        equity * (_decimal(risk.get("max_drawdown_pct")) or Decimal("0")) / Decimal("100")
+        if equity is not None and _decimal(risk.get("max_drawdown_pct")) is not None
+        else None
+    )
+    if risk_budget_usd is not None:
+        per_trade_risk_cap = risk_budget_usd
+        risk_rule = "explicit_risk_budget"
+    elif per_trade_pct is not None and equity is not None:
+        per_trade_risk_cap = equity * per_trade_pct / Decimal("100")
+        risk_rule = "explicit_trade_pct"
+    else:
+        per_trade_risk_cap = account_risk_budget
+        risk_rule = "fallback_max_drawdown"
 
     return {
         "basis": "account_equity_usd",
@@ -285,6 +339,16 @@ def allocation_summary(
         "target_position_pct": str(target_pct),
         "target_source": target_source,
         "target_capital_usd": str(target_capital) if target_capital is not None else None,
+        "spot_target_pct": str(spot_target_pct) if split_targets else None,
+        "spot_target_capital_usd": str(spot_target_capital)
+        if spot_target_capital is not None
+        else None,
+        "spot_remaining_capital_usd": str(spot_remaining) if spot_remaining is not None else None,
+        "perp_target_margin_pct": str(perp_target_pct) if split_targets else None,
+        "perp_target_capital_usd": str(perp_target_capital)
+        if perp_target_capital is not None
+        else None,
+        "perp_remaining_capital_usd": str(perp_remaining) if perp_remaining is not None else None,
         "spot_quantity": str(spot_qty),
         "spot_value_usd": str(spot_value),
         "perp_quantity_base": str(perp_qty),
@@ -297,11 +361,14 @@ def allocation_summary(
         "allowed_market_types": allowed,
         "has_spot_position": spot_qty > 0,
         "has_perp_position": perp_qty > 0,
-        "remaining_risk_budget_usd": str(
-            _remaining_risk_budget(thesis, derivative_position, risk_plan_value)
-        )
-        if _remaining_risk_budget(thesis, derivative_position, risk_plan_value) is not None
+        "remaining_risk_budget_usd": str(remaining_risk) if remaining_risk is not None else None,
+        "account_risk_budget_usd": str(account_risk_budget)
+        if account_risk_budget is not None
         else None,
+        "per_trade_risk_cap_usd": str(per_trade_risk_cap)
+        if per_trade_risk_cap is not None
+        else None,
+        "risk_budget_rule": risk_rule,
         "warnings": warnings,
     }
 
