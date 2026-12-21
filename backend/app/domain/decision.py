@@ -128,6 +128,67 @@ class StopLossPlan(BaseModel):
         return value
 
 
+OrderAction = Literal[
+    "BUY",
+    "SELL",
+    "REDUCE",
+    "OPEN_LONG",
+    "INCREASE_LONG",
+    "REDUCE_LONG",
+    "CLOSE_LONG",
+    "OPEN_SHORT",
+    "INCREASE_SHORT",
+    "REDUCE_SHORT",
+    "CLOSE_SHORT",
+    "ADJUST_MARGIN",
+    "HOLD",
+    "NONE",
+]
+
+
+class TradeOrder(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    market_type: Literal["SPOT", "PERP"]
+    action: OrderAction
+    order_type: Literal["LIMIT", "MARKET", "STOP", "STOP_LIMIT"] = "LIMIT"
+    price: str | None = None
+    quantity_base: str | None = None
+    notional_usd: str | None = None
+    margin_usd: str | None = None
+    leverage: str | None = None
+    take_profit_price: str | None = None
+    stop_loss: StopLossPlan | None = None
+    rationale: str = ""
+    valid_until: str | None = None
+    sequence: int | None = None
+    size_change_pct: str | None = None
+
+    @field_validator(
+        "price",
+        "quantity_base",
+        "notional_usd",
+        "margin_usd",
+        "leverage",
+        "take_profit_price",
+        "size_change_pct",
+        mode="before",
+    )
+    @classmethod
+    def normalize_numeric_strings(cls, value: object) -> object:
+        return _numeric_string(value)
+
+    @field_validator("action", "market_type", "order_type", mode="before")
+    @classmethod
+    def normalize_enum(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        normalized = value.strip().upper().replace("-", "_").replace(" ", "_")
+        aliases = {"ADD": "INCREASE_LONG", "CLOSE": "CLOSE_LONG", "OPEN": "OPEN_LONG"}
+        if normalized in {"SPOT", "PERP"}:
+            return normalized
+        return aliases.get(normalized, normalized)
+
+
 class SpotRecommendation(BaseModel):
     model_config = ConfigDict(extra="ignore")
     action: Literal["BUY", "SELL", "REDUCE", "HOLD", "NONE"] = "NONE"
@@ -207,6 +268,7 @@ class DecisionOutput(BaseModel):
     position_impact: PositionImpact = Field(default_factory=PositionImpact)
     spot_recommendation: SpotRecommendation | None = None
     derivative_recommendation: DerivativeRecommendation | None = None
+    orders: list[TradeOrder] = Field(default_factory=list)
     changes_since_previous: list[Any] = Field(default_factory=list)
     invalidation_conditions: list[Any] = Field(default_factory=list)
     data_quality: DataQuality = Field(default_factory=DataQuality)
@@ -224,13 +286,50 @@ def _decimal(value: object) -> Decimal | None:
         return None
 
 
+def _thesis_stop(thesis_content: dict[str, Any], action: str) -> str | None:
+    intent = thesis_content.get("derivative_intent") or {}
+    risk = thesis_content.get("risk") or {}
+    explicit = (
+        intent.get("long_stop_loss_price")
+        if action in {"OPEN_LONG", "INCREASE_LONG", "BUY"}
+        else intent.get("short_stop_loss_price")
+    ) or risk.get("stop_loss_price")
+    return str(explicit).strip() if explicit is not None and str(explicit).strip() else None
+
+
 def repair_missing_stop(
     output: DecisionOutput, thesis_content: dict[str, Any]
 ) -> str | None:
-    """Fill from an explicit Thesis stop, otherwise downgrade the open to WAIT."""
+    """Fill a missing stop from Thesis, or mark the plan incomplete without dropping it."""
+    marked = False
+    for order in output.orders:
+        if order.action not in {
+            "BUY",
+            "OPEN_LONG",
+            "OPEN_SHORT",
+            "INCREASE_LONG",
+            "INCREASE_SHORT",
+        }:
+            continue
+        if order.stop_loss is not None and order.stop_loss.price:
+            continue
+        explicit = _thesis_stop(thesis_content, order.action)
+        if explicit is not None:
+            order.stop_loss = StopLossPlan(price=explicit, source="USER")
+            continue
+        if order.stop_loss is None:
+            order.stop_loss = StopLossPlan(price=None, source="DERIVED")
+        warning = "stop_loss.price missing; plan is incomplete"
+        if warning not in order.stop_loss.warnings:
+            order.stop_loss.warnings.append(warning)
+        output.data_quality.status = "DEGRADED"
+        if "stop_loss.price" not in output.data_quality.missing:
+            output.data_quality.missing.append("stop_loss.price")
+        marked = True
+
     recommendation = output.derivative_recommendation
     if recommendation is None or recommendation.action not in {"OPEN_LONG", "OPEN_SHORT"}:
-        return None
+        return "marked incomplete plan; kept decision for review" if marked else None
     if recommendation.stop_loss is not None and recommendation.stop_loss.price:
         return None
 
@@ -248,12 +347,16 @@ def repair_missing_stop(
         )
         return "filled missing stop from Thesis"
 
-    output.derivative_recommendation = None
-    if output.decision in {"BUY", "SELL"}:
-        output.decision = "WAIT"
-    note = "（模型未给出有效止损价，已降级为 WAIT）"
-    output.summary = (output.summary + note)[:500]
-    return "downgraded open to WAIT because stop price was missing"
+    if recommendation.stop_loss is None:
+        recommendation.stop_loss = StopLossPlan(price=None, source="DERIVED")
+    warning = "stop_loss.price missing; plan is incomplete"
+    if warning not in recommendation.stop_loss.warnings:
+        recommendation.stop_loss.warnings.append(warning)
+
+    output.data_quality.status = "DEGRADED"
+    if "stop_loss.price" not in output.data_quality.missing:
+        output.data_quality.missing.append("stop_loss.price")
+    return "marked incomplete plan; kept decision for review"
 
 
 def validate_decision(
@@ -280,8 +383,40 @@ def validate_decision(
         if output.notification_recommendation.notify:
             errors.append("data_quality=INSUFFICIENT cannot notify")
 
-    if has_derivative and output.derivative_recommendation is None:
+    has_perp_order = any(order.market_type == "PERP" for order in output.orders)
+    if has_derivative and output.derivative_recommendation is None and not has_perp_order:
         errors.append("derivative_recommendation is required when a perpetual position exists")
+
+    long_actions = {"INCREASE_LONG", "REDUCE_LONG", "CLOSE_LONG", "ADJUST_MARGIN"}
+    short_actions = {"INCREASE_SHORT", "REDUCE_SHORT", "CLOSE_SHORT", "ADJUST_MARGIN"}
+    for order in output.orders:
+        action = order.action
+        price = _decimal(order.price)
+        stop = _decimal(order.stop_loss.price) if order.stop_loss else None
+        if order.market_type == "SPOT" and action not in {
+            "BUY",
+            "SELL",
+            "REDUCE",
+            "HOLD",
+            "NONE",
+        }:
+            errors.append(f"spot order action {action} is invalid")
+        if order.market_type == "PERP":
+            if has_derivative:
+                if derivative_side == "LONG" and action not in long_actions | {"HOLD"}:
+                    errors.append(f"action {action} does not match LONG position")
+                if derivative_side == "SHORT" and action not in short_actions | {"HOLD"}:
+                    errors.append(f"action {action} does not match SHORT position")
+            else:
+                if action not in {"NONE", "OPEN_LONG", "OPEN_SHORT", "HOLD"}:
+                    errors.append(f"action {action} requires an existing position")
+                if action == "OPEN_SHORT" and allow_short is False:
+                    errors.append("thesis derivative_intent.allow_short=false forbids OPEN_SHORT")
+        if price is not None and stop is not None:
+            if action in {"BUY", "OPEN_LONG", "INCREASE_LONG"} and stop >= price:
+                errors.append(f"action {action} stop_loss must be below price")
+            if action in {"OPEN_SHORT", "INCREASE_SHORT"} and stop <= price:
+                errors.append(f"action {action} stop_loss must be above price")
 
     recommendation = output.derivative_recommendation
     if recommendation is not None:
@@ -298,13 +433,6 @@ def validate_decision(
                 errors.append(f"action {action} requires an existing position")
             if action == "OPEN_SHORT" and allow_short is False:
                 errors.append("thesis derivative_intent.allow_short=false forbids OPEN_SHORT")
-
-        if action in {"OPEN_LONG", "OPEN_SHORT", "INCREASE_LONG", "INCREASE_SHORT"} and (
-            recommendation.stop_loss is None or not recommendation.stop_loss.price
-        ):
-            errors.append(
-                "stop_loss.price is required for OPEN_LONG/OPEN_SHORT/INCREASE_LONG/INCREASE_SHORT"
-            )
 
         entry = _decimal(recommendation.entry_price)
         stop = _decimal(recommendation.stop_loss.price) if recommendation.stop_loss else None

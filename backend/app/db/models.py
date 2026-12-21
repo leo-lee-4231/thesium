@@ -457,6 +457,7 @@ class InvestmentDecision(Base):
     )
     spot_recommendation: Mapped[dict | None] = mapped_column(JSONB)
     derivative_recommendation: Mapped[dict | None] = mapped_column(JSONB)
+    orders: Mapped[list | None] = mapped_column(JSONB)
     changes_since_previous: Mapped[list] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
@@ -807,6 +808,7 @@ class DailyDigest(Base):
     subject: Mapped[str] = mapped_column(String(300), nullable=False)
     body_text: Mapped[str] = mapped_column(Text, nullable=False)
     body_html: Mapped[str] = mapped_column(Text, nullable=False)
+    plan: Mapped[dict | None] = mapped_column(JSONB)
     agent_run_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("agent_runs.id")
     )

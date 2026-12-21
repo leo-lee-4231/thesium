@@ -54,6 +54,7 @@ def _decision(decision: InvestmentDecision) -> dict[str, object]:
         "thesis_alignment": decision.thesis_alignment,
         "position_impact": decision.position_impact,
         "derivative_recommendation": decision.derivative_recommendation,
+        "orders": decision.orders or [],
         "changes_since_previous": decision.changes_since_previous,
         "invalidation_conditions": decision.invalidation_conditions,
         "data_quality": decision.data_quality,

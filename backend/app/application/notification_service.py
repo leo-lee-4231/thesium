@@ -54,6 +54,33 @@ def _preferences_from_row(row: NotificationPreference | None) -> Preferences:
 
 
 def _actionable_plan(decision: InvestmentDecision) -> str | None:
+    orders = decision.orders or []
+    if orders:
+        blocks = []
+        for order in orders:
+            action = order.get("action")
+            if not action or action in {"NONE", "HOLD"}:
+                continue
+            stop = order.get("stop_loss") or {}
+            blocks.append(
+                {
+                    "market_type": order.get("market_type"),
+                    "action": action,
+                    "order_type": order.get("order_type"),
+                    "price": order.get("price"),
+                    "take_profit_price": order.get("take_profit_price"),
+                    "quantity_base": order.get("quantity_base"),
+                    "leverage": order.get("leverage"),
+                    "stop_price": stop.get("price"),
+                }
+            )
+        if not blocks:
+            return None
+        payload = {"decision": decision.decision, "orders": blocks}
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
     def block(recommendation: dict | None) -> dict[str, object] | None:
         if not recommendation:
             return None
@@ -80,6 +107,35 @@ def _actionable_plan(decision: InvestmentDecision) -> str | None:
     ).hexdigest()
 
 
+def _first_perp_action(decision: InvestmentDecision) -> str | None:
+    for order in decision.orders or []:
+        if order.get("market_type") == "PERP" and order.get("action") not in {"NONE", "HOLD"}:
+            return order.get("action")
+    return (decision.derivative_recommendation or {}).get("action")
+
+
+def _plan_incomplete(decision: InvestmentDecision) -> bool:
+    orders = decision.orders or []
+    if orders:
+        for order in orders:
+            if order.get("action") in {
+                "BUY",
+                "OPEN_LONG",
+                "OPEN_SHORT",
+                "INCREASE_LONG",
+                "INCREASE_SHORT",
+            } and not (order.get("stop_loss") or {}).get("price"):
+                return True
+        return False
+    return bool(
+        (decision.derivative_recommendation or {}).get("action")
+        in {"OPEN_LONG", "OPEN_SHORT", "INCREASE_LONG", "INCREASE_SHORT"}
+        and not (
+            (decision.derivative_recommendation or {}).get("stop_loss") or {}
+        ).get("price")
+    )
+
+
 def _facts(decision: InvestmentDecision) -> DecisionFacts:
     thresholds: list[str] = []
     triggered: list[str] = []
@@ -99,10 +155,11 @@ def _facts(decision: InvestmentDecision) -> DecisionFacts:
         position_assessment=(decision.position_impact or {}).get(
             "assessment", "NO_POSITION"
         ),
-        derivative_action=(decision.derivative_recommendation or {}).get("action"),
+        derivative_action=_first_perp_action(decision),
         invalidation_thresholds=tuple(thresholds),
         triggered_invalidations=tuple(triggered),
         actionable_key=_actionable_plan(decision),
+        plan_incomplete=_plan_incomplete(decision),
     )
 
 

@@ -12,6 +12,7 @@ const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 
 const latest = computed(() => decisions.value[0] ?? null)
+const orders = computed(() => latest.value?.orders ?? [])
 const spot = computed(() => latest.value?.spot_recommendation ?? null)
 const trade = computed(() => latest.value?.derivative_recommendation ?? null)
 const tradeDistance = computed(() => {
@@ -156,7 +157,57 @@ onMounted(() => {
         {{ latest.thesis_alignment.explanation }}
       </p>
 
-      <div v-if="spot && spot.action !== 'NONE'" class="derivative-plan">
+      <div
+        v-for="(order, index) in orders"
+        :key="`${index}-${order.market_type}-${order.action}`"
+        class="derivative-plan"
+      >
+        <header>
+          <span class="card-kicker">
+            {{ order.market_type === 'SPOT' ? 'Spot order' : 'Perpetual order' }}
+            {{ index + 1 }}
+          </span>
+          <strong :class="decisionClass(order.action)">{{ order.action }}</strong>
+          <span class="ops-status">{{ order.order_type }}</span>
+          <span v-if="order.leverage" class="ops-status">{{ fmtNumber(order.leverage, 2) }}x</span>
+        </header>
+
+        <div class="trade-plan-grid">
+          <div><span>市场</span><strong>{{ order.market_type }}</strong></div>
+          <div><span>价格</span><strong>{{ fmtNumber(order.price) }}</strong></div>
+          <div>
+            <span>止损</span>
+            <strong>
+              {{ fmtNumber(order.stop_loss?.price) }}
+              <small v-if="order.stop_loss?.source">{{ order.stop_loss.source }}</small>
+            </strong>
+          </div>
+          <div><span>目标</span><strong>{{ fmtNumber(order.take_profit_price) }}</strong></div>
+          <div>
+            <span>止损距离</span>
+            <strong>{{ fmtNumber(order.stop_loss?.distance_pct) }}%</strong>
+          </div>
+          <div>
+            <span>风险预算</span>
+            <strong>
+              {{ fmtNumber(order.stop_loss?.risk_amount_usd) }} USDT
+              <small v-if="order.stop_loss?.risk_pct_equity">
+                {{ order.stop_loss.risk_pct_equity }}%
+              </small>
+            </strong>
+          </div>
+          <div><span>数量</span><strong>{{ fmtQuantity(order.quantity_base) }} BTC</strong></div>
+          <div><span>名义仓位</span><strong>{{ fmtNumber(order.notional_usd) }} USDT</strong></div>
+          <div v-if="order.market_type === 'PERP'"><span>保证金</span><strong>{{ fmtNumber(order.margin_usd) }} USDT</strong></div>
+        </div>
+
+        <p v-if="order.rationale" class="trade-rationale">{{ order.rationale }}</p>
+        <div v-if="order.stop_loss?.warnings?.length" class="trade-warnings">
+          <span v-for="warning in order.stop_loss.warnings" :key="warning">{{ warning }}</span>
+        </div>
+      </div>
+
+      <div v-if="!orders.length && spot && spot.action !== 'NONE'" class="derivative-plan">
         <header>
           <span class="card-kicker">Spot trade plan</span>
           <strong :class="decisionClass(spot.action)">{{ spot.action }}</strong>
@@ -196,7 +247,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="trade" class="derivative-plan">
+      <div v-if="!orders.length && trade" class="derivative-plan">
         <header>
           <span class="card-kicker">Perpetual trade plan</span>
           <strong :class="decisionClass(trade.action)">{{ trade.action }}</strong>

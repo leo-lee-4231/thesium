@@ -1,0 +1,175 @@
+from types import SimpleNamespace
+
+from app.agent.context import allocation_summary
+from app.domain.daily_plan import DailyPlanOutput, normalize_daily_plan
+from app.domain.decision import TradeOrder
+from app.domain.trade_plan import apply_order_plan
+
+
+def thesis(
+    *,
+    equity: str = "5800",
+    drawdown: str = "10",
+    target_pct: str | None = "100",
+    max_leverage: str = "5",
+    max_margin: str = "5800",
+) -> SimpleNamespace:
+    position_intent = {}
+    if target_pct is not None:
+        position_intent["preferred_position_pct"] = target_pct
+    return SimpleNamespace(
+        structured_content={
+            "risk": {
+                "account_equity_usd": equity,
+                "max_drawdown_pct": drawdown,
+            },
+            "position_intent": position_intent,
+            "derivative_intent": {
+                "max_leverage": max_leverage,
+                "max_margin_usd": max_margin,
+            },
+        }
+    )
+
+
+def spot(*, quantity: str = "0", market_value: str = "0") -> dict:
+    return {
+        "state": {"quantity": quantity, "avg_cost": "0"},
+        "metrics": {"market_value": market_value, "unrealized_pnl": "0"},
+    }
+
+
+def derivative(*, quantity: str = "0", margin: str = "0", notional: str = "0") -> dict:
+    return {
+        "state": {"quantity_base": quantity, "margin": margin, "side": "LONG"},
+        "metrics": {"notional": notional, "unrealized_pnl": "0"},
+    }
+
+
+def test_allocation_no_position_allows_both_markets() -> None:
+    allocation = allocation_summary(thesis(), spot(), None, None)
+    assert allocation["current_allocation_pct"] == "0.00"
+    assert allocation["remaining_capital_usd"] == "5800"
+    assert allocation["allowed_market_types"] == ["SPOT", "PERP"]
+    assert allocation["remaining_risk_budget_usd"] == "580"
+
+
+def test_allocation_with_spot_position_only_allows_spot() -> None:
+    allocation = allocation_summary(
+        thesis(), spot(quantity="0.01", market_value="1450"), None, None
+    )
+    assert allocation["current_allocation_pct"] == "25.00"
+    assert allocation["remaining_capital_usd"] == "4350"
+    assert allocation["allowed_market_types"] == ["SPOT"]
+
+
+def test_allocation_with_perp_position_only_allows_perp() -> None:
+    allocation = allocation_summary(
+        thesis(), spot(), derivative(quantity="0.1", margin="1000", notional="3000"), None
+    )
+    assert allocation["current_allocation_pct"] == "17.24"
+    assert allocation["allowed_market_types"] == ["PERP"]
+    assert allocation["perp_notional_usd"] == "3000"
+
+
+def test_normalize_daily_plan_drops_disallowed_market_and_normalizes_limit() -> None:
+    plan = DailyPlanOutput.model_validate(
+        {
+            "summary": "test",
+            "orders": [
+                {
+                    "market_type": "SPOT",
+                    "action": "BUY",
+                    "order_type": "MARKET",
+                    "price": "50000",
+                    "quantity_base": "0.01",
+                    "stop_loss": {"price": "47000", "source": "DERIVED"},
+                },
+                {
+                    "market_type": "PERP",
+                    "action": "OPEN_LONG",
+                    "order_type": "MARKET",
+                    "price": "50000",
+                    "quantity_base": "0.01",
+                    "leverage": "3",
+                    "stop_loss": {"price": "47000", "source": "DERIVED"},
+                },
+            ],
+        }
+    )
+    warnings = normalize_daily_plan(
+        plan, allowed_market_types=["PERP"], thesis_content=thesis().structured_content
+    )
+    assert len(plan.orders) == 1
+    assert plan.orders[0].order_type == "LIMIT"
+    assert any("dropped SPOT" in warning for warning in warnings)
+
+
+def test_normalize_daily_plan_fills_stop_from_thesis() -> None:
+    plan = DailyPlanOutput.model_validate(
+        {
+            "summary": "test",
+            "orders": [
+                {
+                    "market_type": "PERP",
+                    "action": "OPEN_SHORT",
+                    "order_type": "LIMIT",
+                    "price": "56000",
+                    "quantity_base": "0.01",
+                    "leverage": "3",
+                    "stop_loss": {"price": None, "source": "DERIVED"},
+                }
+            ],
+        }
+    )
+    content = thesis().structured_content
+    content["derivative_intent"]["short_stop_loss_price"] = "58300"
+    normalize_daily_plan(plan, allowed_market_types=["PERP"], thesis_content=content)
+    assert plan.orders[0].stop_loss is not None
+    assert plan.orders[0].stop_loss.price == "58300"
+    assert plan.orders[0].stop_loss.source == "USER"
+
+
+def test_apply_order_plan_scales_spot_buys_to_remaining_capital() -> None:
+    orders = [
+        TradeOrder(
+            market_type="SPOT",
+            action="BUY",
+            order_type="LIMIT",
+            price="50000",
+            quantity_base="0.03",
+            stop_loss={"price": "47000", "source": "DERIVED"},
+        ),
+        TradeOrder(
+            market_type="SPOT",
+            action="BUY",
+            order_type="LIMIT",
+            price="50000",
+            quantity_base="0.10",
+            stop_loss={"price": "47000", "source": "DERIVED"},
+        ),
+    ]
+    allocation = {"remaining_capital_usd": "4350", "remaining_risk_budget_usd": "580"}
+    warnings = apply_order_plan(orders, thesis().structured_content, allocation=allocation)
+    assert orders[0].notional_usd == "1500.00"
+    assert orders[1].notional_usd == "2850.00"
+    assert any("remaining capital" in warning for warning in warnings)
+
+
+def test_apply_order_plan_scales_perp_margin_and_caps_leverage() -> None:
+    order = TradeOrder(
+        market_type="PERP",
+        action="OPEN_SHORT",
+        order_type="LIMIT",
+        price="56000",
+        quantity_base="0.5",
+        leverage="10",
+        stop_loss={"price": "58300", "source": "DERIVED"},
+    )
+    allocation = {"remaining_capital_usd": "4350", "remaining_risk_budget_usd": "5000"}
+    warnings = apply_order_plan([order], thesis().structured_content, allocation=allocation)
+    assert order.leverage == "5.00"
+    assert order.margin_usd is not None
+    assert float(order.margin_usd) <= 4350
+    assert any("max_leverage" in warning for warning in warnings)
+    assert any("remaining capital" in warning for warning in warnings)

@@ -9,15 +9,66 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import ContextError, build_monitor_context, source_list
-from app.agent.prompts import SYSTEM_PROMPT, monitor_user_prompt
+from app.agent.prompts import (
+    DAILY_PLAN_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
+    daily_plan_user_prompt,
+    monitor_user_prompt,
+)
 from app.application.llm_provider_service import LLMProviderService
 from app.application.market_service import MarketService
 from app.db.models import AgentRun, InvestmentDecision
-from app.domain.decision import DecisionOutput, repair_missing_stop, validate_decision
-from app.domain.trade_plan import apply_trade_plan
+from app.domain.daily_plan import DailyPlanOutput, normalize_daily_plan
+from app.domain.decision import (
+    DecisionOutput,
+    TradeOrder,
+    repair_missing_stop,
+    validate_decision,
+)
+from app.domain.trade_plan import apply_order_plan, apply_trade_plan
 from app.infrastructure.llm.client import LLMClient, LLMError, LLMNotConfigured
 
 logger = logging.getLogger(__name__)
+
+
+def _legacy_to_orders(output: DecisionOutput) -> None:
+    if output.orders:
+        return
+
+    spot = output.spot_recommendation
+    if spot is not None and spot.action not in {"NONE", "HOLD"}:
+        output.orders.append(
+            TradeOrder(
+                market_type="SPOT",
+                action=spot.action,
+                order_type="LIMIT" if spot.entry_price else "MARKET",
+                price=spot.entry_price,
+                quantity_base=spot.quantity_base,
+                notional_usd=spot.notional_usd,
+                take_profit_price=spot.take_profit_price,
+                stop_loss=spot.stop_loss,
+                rationale=spot.rationale,
+            )
+        )
+
+    derivative = output.derivative_recommendation
+    if derivative is not None and derivative.action not in {"NONE", "HOLD"}:
+        output.orders.append(
+            TradeOrder(
+                market_type="PERP",
+                action=derivative.action,
+                order_type="LIMIT" if derivative.entry_price else "MARKET",
+                price=derivative.entry_price,
+                quantity_base=derivative.quantity_base,
+                notional_usd=derivative.notional_usd,
+                margin_usd=derivative.margin_usd,
+                leverage=derivative.leverage,
+                take_profit_price=derivative.take_profit_price,
+                stop_loss=derivative.stop_loss,
+                rationale=derivative.rationale,
+                size_change_pct=derivative.size_change_pct,
+            )
+        )
 
 
 class AgentError(Exception):
@@ -97,6 +148,15 @@ class AgentRuntime:
                 derivative_position=ctx.derivative_position,
                 risk_plan=ctx.risk_plan,
             )
+            _legacy_to_orders(output)
+            warnings.extend(
+                apply_order_plan(
+                    output.orders,
+                    thesis_content,
+                    allocation=ctx.allocation,
+                    derivative_position=ctx.derivative_position,
+                )
+            )
             if warnings:
                 logger.info(
                     "trade plan sized deterministically",
@@ -134,6 +194,7 @@ class AgentRuntime:
             position_impact=parsed_json["position_impact"],
             spot_recommendation=parsed_json.get("spot_recommendation"),
             derivative_recommendation=parsed_json.get("derivative_recommendation"),
+            orders=parsed_json.get("orders"),
             changes_since_previous=parsed_json["changes_since_previous"],
             invalidation_conditions=parsed_json["invalidation_conditions"],
             data_quality=parsed_json["data_quality"],
@@ -149,6 +210,97 @@ class AgentRuntime:
         await self._session.refresh(run)
         await self._session.refresh(decision)
         return {"run": run, "decision": decision, "context": context}
+
+    async def run_daily_plan(self, stream_id: UUID) -> dict[str, object]:
+        config = await self._llm_config.config()
+        if config is None:
+            raise AgentError(
+                "LLM_NOT_CONFIGURED", "configure an LLM provider in Settings first"
+            )
+        provider_row = await self._llm_config.current()
+        try:
+            ctx = await build_monitor_context(self._session, self._market, stream_id)
+        except ContextError as exc:
+            raise AgentError(exc.code, exc.message) from exc
+
+        thesis = ctx.thesis
+        context = ctx.context
+        thesis_content = (thesis.structured_content or {}) if thesis else {}
+        allowed_market_types = list(
+            ctx.allocation.get("allowed_market_types") or ["SPOT", "PERP"]
+        )
+        run = AgentRun(
+            stream_id=stream_id,
+            task_type="DAILY_PLAN",
+            status="RUNNING",
+            llm_provider_id=provider_row.id if provider_row else None,
+            model=config.model,
+            prompt_version="system.v1+daily_plan.v1",
+            thesis_version_id=thesis.id if thesis is not None else None,
+            position_snapshot_id=ctx.position_snapshot.id if ctx.position_snapshot else None,
+            derivative_snapshot_id=ctx.derivative_snapshot.id if ctx.derivative_snapshot else None,
+            market_snapshot_id=ctx.market_snapshot.id if ctx.market_snapshot else None,
+            input_digest=ctx.digest,
+            input_context=context,
+            tool_calls=source_list(ctx),
+        )
+        self._session.add(run)
+        await self._session.commit()
+        await self._session.refresh(run)
+
+        started = time.monotonic()
+        client = LLMClient(config)
+        try:
+            parsed = await client.chat_json(
+                DAILY_PLAN_SYSTEM_PROMPT, daily_plan_user_prompt(context)
+            )
+            plan = DailyPlanOutput.model_validate(parsed)
+            normalize_daily_plan(
+                plan,
+                allowed_market_types=allowed_market_types,
+                thesis_content=thesis_content,
+            )
+            warnings = apply_order_plan(
+                plan.orders,
+                thesis_content,
+                allocation=ctx.allocation,
+                derivative_position=ctx.derivative_position,
+            )
+            for warning in warnings:
+                if warning not in plan.warnings:
+                    plan.warnings.append(warning)
+            if not ctx.allocation.get("has_spot_position") and not ctx.allocation.get(
+                "has_perp_position"
+            ):
+                markets = {order.market_type for order in plan.orders}
+                missing = {"SPOT", "PERP"} - markets
+                for market in sorted(missing):
+                    plan.warnings.append(
+                        f"no {market} plan suggested while holding no position"
+                    )
+        except ValidationError as exc:
+            await self._fail_run(run, "SCHEMA_INVALID", str(exc))
+            raise AgentError("SCHEMA_INVALID", f"invalid daily plan JSON: {exc}", run.id) from exc
+        except LLMNotConfigured as exc:
+            await self._fail_run(run, "LLM_NOT_CONFIGURED", str(exc))
+            raise AgentError("LLM_NOT_CONFIGURED", str(exc), run.id) from exc
+        except LLMError as exc:
+            await self._fail_run(run, exc.code, exc.message)
+            raise AgentError(exc.code, exc.message, run.id) from exc
+        except Exception as exc:
+            await self._fail_run(run, "AGENT_ERROR", str(exc))
+            raise AgentError("AGENT_ERROR", str(exc), run.id) from exc
+
+        latency_ms = int((time.monotonic() - started) * 1000)
+        parsed_json = plan.model_dump(mode="json")
+        run.status = "SUCCEEDED"
+        run.finished_at = datetime.now(UTC)
+        run.latency_ms = latency_ms
+        run.output_raw = json.dumps(parsed_json, ensure_ascii=False)
+        run.output_parsed = parsed_json
+        await self._session.commit()
+        await self._session.refresh(run)
+        return {"run": run, "plan": parsed_json, "context": context}
 
     async def _fail_run(self, run: AgentRun, code: str, message: str) -> None:
         run.status = "FAILED"

@@ -63,6 +63,43 @@ def _impact_line(decision: InvestmentDecision) -> str:
     return "；".join(parts)
 
 
+def _order_lines(decision: InvestmentDecision) -> list[str]:
+    lines: list[str] = []
+    for index, order in enumerate(decision.orders or [], start=1):
+        action = order.get("action")
+        if not action or action in {"HOLD", "NONE"}:
+            continue
+        market = "现货" if order.get("market_type") == "SPOT" else "永续"
+        parts = [
+            f"{index}. [{market}] {action} {order.get('order_type', 'LIMIT')}",
+            f"价格 {order.get('price', '—')}",
+            f"数量 {order.get('quantity_base', '—')} BTC",
+        ]
+        if order.get("notional_usd") is not None:
+            parts.append(f"名义 {order.get('notional_usd')} USDT")
+        if order.get("margin_usd") is not None:
+            parts.append(f"保证金 {order.get('margin_usd')} USDT")
+        if order.get("leverage") is not None:
+            parts.append(f"杠杆 {order.get('leverage')}x")
+        stop = order.get("stop_loss") or {}
+        if stop.get("price") is not None:
+            parts.append(
+                f"止损 {stop.get('price')}（{stop.get('source', '—')}，"
+                f"风险 {stop.get('risk_amount_usd', '—')} USDT / "
+                f"{stop.get('risk_pct_equity', '—')}% 权益）"
+            )
+        if order.get("take_profit_price") is not None:
+            parts.append(f"目标 {order.get('take_profit_price')}")
+        if order.get("valid_until"):
+            parts.append(f"有效至 {order.get('valid_until')}")
+        lines.append("- " + " · ".join(parts))
+        if order.get("rationale"):
+            lines.append(f"  理由：{order['rationale']}")
+        for warning in stop.get("warnings") or []:
+            lines.append(f"  提示：{warning}")
+    return lines
+
+
 def _spot_lines(decision: InvestmentDecision) -> list[str]:
     recommendation = decision.spot_recommendation or {}
     action = recommendation.get("action")
@@ -177,12 +214,18 @@ def build_notification(
     text_lines.extend(["", "支持证据：", *(_evidence_lines(decision.evidence_for) or ["- 无"]),
                        "", "反面证据：", *(_evidence_lines(decision.evidence_against) or ["- 无"]),
                        "", _impact_line(decision)])
-    spot = _spot_lines(decision)
-    if spot:
-        text_lines.extend(["", *spot])
-    derivative = _derivative_lines(decision)
-    if derivative:
-        text_lines.extend(["", *derivative])
+    order_lines = _order_lines(decision)
+    if order_lines:
+        text_lines.extend(["", "建议订单：", *order_lines])
+        spot: list[str] = []
+        derivative: list[str] = []
+    else:
+        spot = _spot_lines(decision)
+        if spot:
+            text_lines.extend(["", *spot])
+        derivative = _derivative_lines(decision)
+        if derivative:
+            text_lines.extend(["", *derivative])
     invalidations = _invalidation_lines(decision)
     if invalidations:
         text_lines.extend(["", "失效条件：", *invalidations])
@@ -210,6 +253,7 @@ def build_notification(
         f"<li>{esc(line[2:])}</li>"
         for line in (_evidence_lines(decision.evidence_against) or ["- 无"])
     )
+    order_html = "".join(f"<li>{esc(line)}</li>" for line in order_lines)
     spot_html = "".join(f"<li>{esc(line)}</li>" for line in spot)
     derivative_html = "".join(f"<li>{esc(line)}</li>" for line in derivative)
     invalidation_html = "".join(f"<li>{esc(line[2:])}</li>" for line in invalidations)
@@ -232,6 +276,7 @@ def build_notification(
 <h3>反面证据</h3><ul>{against_html}</ul>
 <h3>持仓影响</h3><p>{esc(_impact_line(decision))}</p>
 {missing_html}
+{('<h3>建议订单</h3><ul>' + order_html + '</ul>') if order_lines else ''}
 {('<h3>现货建议</h3><ul>' + spot_html + '</ul>') if spot else ''}
 {('<h3>合约建议</h3><ul>' + derivative_html + '</ul>') if derivative else ''}
 {('<h3>失效条件</h3><ul>' + invalidation_html + '</ul>') if invalidations else ''}

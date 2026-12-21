@@ -678,10 +678,6 @@ onMounted(() => {
         <strong>{{ prefs.daily_summary_enabled ? prefs.daily_summary_time : '关' }}</strong>
       </div>
       <div>
-        <span>日报新闻</span>
-        <strong>{{ prefs.news_enabled ? '标题/链接' : '关' }}</strong>
-      </div>
-      <div>
         <span>免打扰</span>
         <strong>{{ prefs.quiet_hours_enabled ? `${prefs.quiet_hours_start}–${prefs.quiet_hours_end}` : '关' }}</strong>
       </div>
@@ -708,14 +704,6 @@ onMounted(() => {
         <span>日报时间</span>
         <input v-model="prefs.daily_summary_time" type="time" :disabled="!prefs.daily_summary_enabled" />
         <small>按产品时区；默认 08:00。每天最多 1 封。</small>
-      </label>
-      <label class="form-field checkbox">
-        <input
-          v-model="prefs.news_enabled"
-          type="checkbox"
-          :disabled="!prefs.daily_summary_enabled"
-        />
-        <span>日报包含新闻标题与链接（不进入 Decision）</span>
       </label>
       <label class="form-field checkbox">
         <input v-model="prefs.quiet_hours_enabled" type="checkbox" />

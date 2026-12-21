@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from typing import Any
 
-from app.domain.decision import DecisionOutput
+from app.domain.decision import DecisionOutput, StopLossPlan, TradeOrder
 
 _QTY_QUANT = Decimal("0.00000001")
 _USD_QUANT = Decimal("0.01")
@@ -201,3 +201,192 @@ def apply_trade_plan(
             _warn(recommendation, message)
 
     return warnings
+
+
+_ORDER_CAPITAL_ACTIONS = {
+    "OPEN_LONG",
+    "OPEN_SHORT",
+    "INCREASE_LONG",
+    "INCREASE_SHORT",
+}
+_RISK_ACTIONS = {"BUY", "OPEN_LONG", "OPEN_SHORT", "INCREASE_LONG", "INCREASE_SHORT"}
+
+
+def apply_order_plan(
+    orders: list[TradeOrder],
+    thesis_content: dict[str, Any],
+    *,
+    allocation: dict[str, Any] | None = None,
+    derivative_position: dict[str, Any] | None = None,
+) -> list[str]:
+    """Fill derived sizing fields on trade orders and enforce capital/risk caps.
+
+    Model-provided quantities are preserved unless they would exceed the
+    remaining capital or risk budget; in that case they are scaled down.
+    """
+    if not orders:
+        return []
+
+    risk = thesis_content.get("risk") or {}
+    intent = thesis_content.get("derivative_intent") or {}
+    equity = _decimal(risk.get("account_equity_usd"))
+    max_leverage = _decimal(intent.get("max_leverage"))
+    max_margin = _decimal(intent.get("max_margin_usd"))
+    current_leverage = None
+    if derivative_position:
+        current_leverage = _decimal(
+            (derivative_position.get("state") or {}).get("leverage")
+        )
+
+    remaining_capital = None
+    remaining_risk = None
+    if allocation:
+        remaining_capital = _decimal(allocation.get("remaining_capital_usd"))
+        remaining_risk = _decimal(allocation.get("remaining_risk_budget_usd"))
+    if remaining_risk is None and equity is not None:
+        remaining_risk = _remaining_risk(derivative_position, None, thesis_content)
+
+    warnings: list[str] = []
+    for order in orders:
+        action = order.action
+        if action in {"HOLD", "NONE"}:
+            continue
+        price = _decimal(order.price)
+        if price is None or price <= 0:
+            warnings.append(f"order missing valid price: action={action}")
+            continue
+        quantity = _decimal(order.quantity_base)
+        stop = (
+            _decimal(order.stop_loss.price)
+            if order.stop_loss is not None and order.stop_loss.price
+            else None
+        )
+        distance = abs(price - stop) if stop is not None and stop > 0 else None
+
+        if quantity is None:
+            if action in _RISK_ACTIONS and distance and distance > 0 and remaining_risk:
+                quantity = remaining_risk / distance
+            else:
+                warnings.append(f"order missing quantity_base: action={action}")
+                continue
+        if quantity <= 0:
+            warnings.append(f"order quantity must be > 0: action={action}")
+            continue
+
+        leverage = _decimal(order.leverage)
+        if order.market_type == "PERP":
+            if leverage is None:
+                leverage = current_leverage or max_leverage
+            if leverage is not None and leverage <= 0:
+                leverage = None
+            if max_leverage is not None and leverage is not None and leverage > max_leverage:
+                leverage = max_leverage
+                warnings.append(f"leverage capped at max_leverage={_fmt(max_leverage, _PCT_QUANT)}")
+
+        is_perp = order.market_type == "PERP"
+
+        notional, margin = _order_amounts(quantity, price, is_perp, leverage)
+        consumes_capital = (
+            order.market_type == "SPOT" and action == "BUY"
+        ) or (order.market_type == "PERP" and action in _ORDER_CAPITAL_ACTIONS)
+        cost = notional if order.market_type == "SPOT" else margin
+
+        # Cap by per-order margin limit for perpetual opening/increasing orders.
+        if (
+            is_perp
+            and action in _ORDER_CAPITAL_ACTIONS
+            and margin is not None
+            and max_margin is not None
+            and margin > max_margin
+        ):
+            scale = max_margin / margin
+            quantity *= scale
+            notional, margin = _order_amounts(quantity, price, is_perp, leverage)
+            cost = margin
+            warnings.append(
+                f"quantity reduced to respect max_margin_usd={_fmt(max_margin, _USD_QUANT)}"
+            )
+
+        # Cap by remaining capital budget.
+        if consumes_capital and cost is not None and remaining_capital is not None:
+            if remaining_capital <= 0:
+                warnings.append(f"no remaining capital for order action={action}")
+                continue
+            if cost > remaining_capital:
+                scale = remaining_capital / cost
+                quantity *= scale
+                notional, margin = _order_amounts(quantity, price, is_perp, leverage)
+                cost = notional if order.market_type == "SPOT" else margin
+                warnings.append(
+                    f"order quantity scaled to remaining capital: action={action}"
+                )
+
+        risk_amount = (
+            quantity * distance
+            if distance is not None and action in _RISK_ACTIONS
+            else None
+        )
+
+        # Cap by remaining risk budget.
+        if action in _RISK_ACTIONS and risk_amount is not None and remaining_risk is not None:
+            if remaining_risk <= 0:
+                warnings.append(f"no remaining risk budget for action={action}")
+                continue
+            if risk_amount > remaining_risk:
+                scale = remaining_risk / risk_amount
+                quantity *= scale
+                notional, margin = _order_amounts(quantity, price, is_perp, leverage)
+                cost = notional if order.market_type == "SPOT" else margin
+                risk_amount = quantity * distance
+                warnings.append(
+                    f"order quantity scaled to remaining risk budget: action={action}"
+                )
+
+        if consumes_capital and cost is not None and remaining_capital is not None:
+            remaining_capital -= cost
+        if action in _RISK_ACTIONS and risk_amount is not None and remaining_risk is not None:
+            remaining_risk -= risk_amount
+
+        order.quantity_base = _fmt(quantity, _QTY_QUANT)
+        order.notional_usd = _fmt(notional, _USD_QUANT)
+        order.margin_usd = _fmt(margin, _USD_QUANT) if margin is not None else None
+        if leverage is not None:
+            order.leverage = _fmt(leverage, _PCT_QUANT)
+
+        if order.stop_loss is None:
+            order.stop_loss = StopLossPlan(price=None, source="DERIVED")
+        if stop is not None and distance is not None:
+            order.stop_loss.distance_pct = _fmt(
+                distance / price * Decimal("100"), _PCT_QUANT
+            )
+            if risk_amount is not None:
+                order.stop_loss.risk_amount_usd = _fmt(risk_amount, _USD_QUANT)
+                if equity is not None and equity > 0:
+                    order.stop_loss.risk_pct_equity = _fmt(
+                        risk_amount / equity * Decimal("100"), _PCT_QUANT
+                    )
+
+    return warnings
+
+
+def _order_amounts(
+    quantity: Decimal, price: Decimal, is_perp: bool, leverage: Decimal | None
+) -> tuple[Decimal, Decimal | None]:
+    notional = quantity * price
+    margin = notional / leverage if is_perp and leverage is not None else None
+    return notional, margin
+
+
+def _remaining_risk(
+    derivative_position: dict[str, Any] | None,
+    risk_plan: dict[str, Any] | None,
+    thesis_content: dict[str, Any],
+) -> Decimal | None:
+    risk = thesis_content.get("risk") or {}
+    equity = _decimal(risk.get("account_equity_usd"))
+    drawdown = _decimal(risk.get("max_drawdown_pct"))
+    if equity is None or drawdown is None:
+        return None
+    total = equity * drawdown / Decimal("100")
+    consumed, _ = _existing_risk(derivative_position, risk_plan)
+    return max(Decimal("0"), total - consumed)

@@ -181,15 +181,116 @@ def _status_text(counts: dict[str, int] | None) -> str:
     return " / ".join(f"{key} {value}" for key, value in sorted(counts.items()))
 
 
-def _news_lines(news: list[dict[str, Any]], timezone: str) -> list[str]:
-    if not news:
-        return ["- 今日无可用新闻"]
-    return [
-        f"- [{item.get('category', 'NEWS')}] {item.get('title')} "
-        f"（{item.get('source')} · {_local(item.get('published_at'), timezone)}）"
-        f" {item.get('url')}"
-        for item in news
+def _allocation_lines(context: dict[str, Any] | None) -> list[str]:
+    allocation = (context or {}).get("allocation") or {}
+    if not allocation:
+        return ["- 当前没有可用的资金分配信息"]
+    lines = [
+        f"- 总资金（账户权益）：{_fmt(allocation.get('account_equity_usd'))} USDT",
+        f"- 目标仓位：{_fmt(allocation.get('target_position_pct'), 0)}% · "
+        f"{_fmt(allocation.get('target_capital_usd'))} USDT",
+        f"- 当前占用：{_fmt(allocation.get('current_allocation_pct'))}% · "
+        f"{_fmt(allocation.get('allocated_capital_usd'))} USDT"
+        f"（现货市值 {_fmt(allocation.get('spot_value_usd'))} + "
+        f"永续保证金 {_fmt(allocation.get('perp_margin_usd'))}；"
+        f"永续名义 {_fmt(allocation.get('perp_notional_usd'))}）",
+        f"- 剩余可用：{_fmt(allocation.get('remaining_allocation_pct'))}% · "
+        f"{_fmt(allocation.get('remaining_capital_usd'))} USDT",
+        f"- 可建议市场：{', '.join(allocation.get('allowed_market_types') or [])}",
     ]
+    if allocation.get("remaining_risk_budget_usd") is not None:
+        lines.append(
+            f"- 剩余风险预算：{_fmt(allocation.get('remaining_risk_budget_usd'))} USDT"
+        )
+    for warning in allocation.get("warnings") or []:
+        lines.append(f"- 注意：{warning}")
+    return lines
+
+
+def _order_lines(plan: dict[str, Any] | None) -> list[str]:
+    orders = (plan or {}).get("orders") or []
+    if not orders:
+        return ["- 今日没有建议挂单"]
+    lines: list[str] = []
+    for index, order in enumerate(orders, start=1):
+        market = "现货" if order.get("market_type") == "SPOT" else "永续"
+        parts = [
+            f"{index}. [{market}] {order.get('action')} {order.get('order_type', 'LIMIT')}",
+            f"价格 {_fmt(order.get('price'))}",
+            f"数量 {_fmt(order.get('quantity_base'), 8)} BTC",
+        ]
+        if order.get("notional_usd") is not None:
+            parts.append(f"名义 {_fmt(order.get('notional_usd'))} USDT")
+        if order.get("margin_usd") is not None:
+            parts.append(f"保证金 {_fmt(order.get('margin_usd'))} USDT")
+        if order.get("leverage") is not None:
+            parts.append(f"杠杆 {_fmt(order.get('leverage'), 2)}x")
+        stop = order.get("stop_loss") or {}
+        if stop.get("price") is not None:
+            parts.append(
+                f"止损 {_fmt(stop.get('price'))}"
+                f"（{stop.get('source', '—')}，"
+                f"风险 {_fmt(stop.get('risk_amount_usd'))} USDT / "
+                f"{_fmt(stop.get('risk_pct_equity'))}% 权益）"
+            )
+        if order.get("take_profit_price") is not None:
+            parts.append(f"目标 {_fmt(order.get('take_profit_price'))}")
+        if order.get("valid_until"):
+            parts.append(f"有效至 {order.get('valid_until')}")
+        line = "- " + " · ".join(parts)
+        if order.get("rationale"):
+            line += f" — {order['rationale']}"
+        lines.append(line)
+        for warning in stop.get("warnings") or []:
+            lines.append(f"  - 提示：{warning}")
+    return lines
+
+
+def _plan_invalidation_lines(plan: dict[str, Any] | None) -> list[str]:
+    lines: list[str] = []
+    for item in (plan or {}).get("invalidation_conditions") or []:
+        if isinstance(item, dict):
+            condition = item.get("condition") or item.get("threshold")
+        else:
+            condition = item
+        if condition:
+            lines.append(f"- {condition}")
+    return lines
+
+
+def _orders_html(orders: list[dict[str, Any]]) -> str:
+    if not orders:
+        return "<p>今日没有建议挂单。</p>"
+    rows: list[str] = []
+    for index, order in enumerate(orders, start=1):
+        stop = order.get("stop_loss") or {}
+        market = "现货" if order.get("market_type") == "SPOT" else "永续"
+        rows.append(
+            "<tr>"
+            f"<td>{index}</td>"
+            f"<td>{_esc(market)}</td>"
+            f"<td>{_esc(order.get('action'))}</td>"
+            f"<td>{_esc(order.get('order_type', 'LIMIT'))}</td>"
+            f"<td>{_esc(_fmt(order.get('price')))}</td>"
+            f"<td>{_esc(_fmt(order.get('quantity_base'), 8))}</td>"
+            f"<td>{_esc(_fmt(order.get('notional_usd')))}</td>"
+            f"<td>{_esc(_fmt(order.get('margin_usd')))}</td>"
+            f"<td>{_esc(_fmt(order.get('leverage'), 2))}</td>"
+            f"<td>{_esc(_fmt(stop.get('price')))}</td>"
+            f"<td>{_esc(_fmt(order.get('take_profit_price')))}</td>"
+            f"<td>{_esc(order.get('rationale', ''))}</td>"
+            "</tr>"
+        )
+    return (
+        "<table style='border-collapse:collapse;width:100%;font-size:13px' border='1'>"
+        "<thead><tr>"
+        "<th>#</th><th>市场</th><th>动作</th><th>类型</th><th>价格</th>"
+        "<th>数量(BTC)</th><th>名义(USDT)</th><th>保证金(USDT)</th><th>杠杆</th>"
+        "<th>止损</th><th>目标</th><th>理由</th>"
+        "</tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table>"
+    )
 
 
 def build_daily_digest(
@@ -197,58 +298,58 @@ def build_daily_digest(
     stream: InvestmentStream,
     asset: Asset,
     context: dict[str, Any] | None,
-    decision: dict[str, Any] | None,
-    decision_summary: str | None,
+    plan: dict[str, Any] | None,
     analysis_error: str | None,
     ops: dict[str, Any],
-    news: list[dict[str, Any]],
     scheduled_for: datetime,
 ) -> tuple[str, str, str]:
     timezone = stream.timezone
     time_label = _local(scheduled_for, timezone)
     date_label = scheduled_for.astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d")
     settings = get_settings()
-    label = DECISION_LABELS.get(
-        str(decision.get("decision")) if decision else "", "暂无新建议"
-    )
-    subject = f"[Thesium] {asset.symbol} 每日简报 · {date_label} {time_label[-5:]}"
+    subject = f"[Thesium] {asset.symbol} 每日挂单计划 · {date_label} {time_label[-5:]}"
 
     market_lines = _market_lines(context, ops)
     position_lines = _position_lines(context)
     health_lines = _health_lines(ops)
-    news_lines = _news_lines(news, timezone)
+    allocation_lines = _allocation_lines(context)
+    order_lines = _order_lines(plan)
+    invalidation_lines = _plan_invalidation_lines(plan)
+    summary = (plan or {}).get("summary") or ""
+    plan_notes = (plan or {}).get("notes") or ""
+    plan_warnings = (plan or {}).get("warnings") or []
 
     text_lines: list[str] = [
-        f"{asset.name}（{asset.symbol}）每日简报 · {date_label} {time_label[-5:]}",
+        f"{asset.name}（{asset.symbol}）每日挂单计划 · {date_label} {time_label[-5:]}",
         "",
-        "一、执行结果",
+        "一、今日计划",
     ]
     if analysis_error:
-        text_lines.append(f"- 08:00 分析失败：{analysis_error}")
-    elif decision:
-        text_lines.append(f"- 08:00 分析完成：{label}")
-        text_lines.append(
-            f"- Decision {decision.get('decision')} · "
-            f"优先 {decision.get('priority')} · "
-            f"置信度 {_fmt(decision.get('confidence'))}（模型自评，非胜率）"
-        )
-        if decision_summary:
-            text_lines.append(f"- {decision_summary}")
+        text_lines.append(f"- 计划生成失败：{analysis_error}")
+    elif plan:
+        text_lines.append(f"- {summary}")
+        if plan_notes:
+            text_lines.append(f"- {plan_notes}")
+        for warning in plan_warnings:
+            text_lines.append(f"- 提示：{warning}")
     else:
-        text_lines.append("- 08:00 没有生成新的 Decision")
+        text_lines.append("- 今日没有生成计划")
 
-    text_lines.extend(["", "二、行情与指标", *market_lines])
-    text_lines.extend(["", "三、持仓与风险", *position_lines])
-    text_lines.extend(["", "四、系统健康度", *health_lines])
+    text_lines.extend(["", "二、资金与仓位", *allocation_lines])
+    text_lines.extend(["", "三、挂单明细", *order_lines])
+    if invalidation_lines:
+        text_lines.extend(["", "四、失效/取消条件", *invalidation_lines])
     text_lines.extend(
         [
             "",
-            "五、新闻标题（外部内容，仅标题/链接，不参与 Decision）",
-            *news_lines,
-        ]
-    )
-    text_lines.extend(
-        [
+            "五、行情与指标",
+            *market_lines,
+            "",
+            "六、持仓与风险",
+            *position_lines,
+            "",
+            "七、系统健康度",
+            *health_lines,
             "",
             f"产品页：{settings.web_base_url.rstrip('/')}/products/{asset.symbol.lower()}",
             f"系统状态：{settings.web_base_url.rstrip('/')}/system",
@@ -261,34 +362,38 @@ def build_daily_digest(
     def li(items: list[str]) -> str:
         parts: list[str] = []
         for item in items:
-            text = item[2:] if item.startswith("- ") else item
-            parts.append(f"<li>{_esc(text)}</li>")
+            value = item[2:] if item.startswith("- ") else item
+            parts.append(f"<li>{_esc(value)}</li>")
         return "".join(parts)
 
-    decision_html = (
-        f"<p><strong>{_esc(label)}</strong> · {_esc(decision.get('priority'))} · "
-        f"置信度 {_esc(decision.get('confidence'))}（模型自评，非胜率）</p>"
-        f"<p>{_esc(decision_summary or '')}</p>"
-        if decision and not analysis_error
-        else f"<p class='error'>08:00 分析失败：{_esc(analysis_error or '未生成 Decision')}</p>"
-    )
-    news_html = "".join(
-        f"<li><a href='{_esc(item.get('url'))}'>{_esc(item.get('title'))}</a> "
-        f"<span style='color:#6b7280'>（{_esc(item.get('source'))} · "
-        f"{_esc(_local(item.get('published_at'), timezone))}）</span></li>"
-        for item in news
-    ) or "<li>今日无可用新闻</li>"
     product_url = settings.web_base_url.rstrip("/") + "/products/" + asset.symbol.lower()
     system_url = settings.web_base_url.rstrip("/") + "/system"
+    if analysis_error:
+        plan_html = f"<p style='color:#b91c1c'>计划生成失败：{_esc(analysis_error)}</p>"
+    elif plan:
+        plan_html = (
+            f"<p><strong>{_esc(summary)}</strong></p>"
+            + (f"<p>{_esc(plan_notes)}</p>" if plan_notes else "")
+            + (
+                "<ul>" + "".join(f"<li>{_esc(w)}</li>" for w in plan_warnings) + "</ul>"
+                if plan_warnings
+                else ""
+            )
+        )
+    else:
+        plan_html = "<p>今日没有生成计划。</p>"
+
+    invalidation_html = "".join(f"<li>{_esc(line[2:])}</li>" for line in invalidation_lines)
     body_html = f"""<!doctype html>
 <html lang="zh-CN"><body style="font-family:system-ui,sans-serif;line-height:1.7;color:#1f2937">
-<h2>{_esc(asset.name)}（{_esc(asset.symbol)}）每日简报 · {_esc(date_label)}</h2>
-<h3>一、执行结果</h3>{decision_html}
-<h3>二、行情与指标</h3><ul>{li(market_lines)}</ul>
-<h3>三、持仓与风险</h3><ul>{li(position_lines)}</ul>
-<h3>四、系统健康度</h3><ul>{li(health_lines)}</ul>
-<h3>五、新闻标题</h3><ul>{news_html}</ul>
-<p style="color:#9ca3af;font-size:12px">外部新闻仅提供标题与链接，不参与 Decision 或投资判断。</p>
+<h2>{_esc(asset.name)}（{_esc(asset.symbol)}）每日挂单计划 · {_esc(date_label)}</h2>
+<h3>一、今日计划</h3>{plan_html}
+<h3>二、资金与仓位</h3><ul>{li(allocation_lines)}</ul>
+<h3>三、挂单明细</h3>{_orders_html((plan or {}).get("orders") or [])}
+{('<h3>四、失效/取消条件</h3><ul>' + invalidation_html + '</ul>') if invalidation_html else ''}
+<h3>五、行情与指标</h3><ul>{li(market_lines)}</ul>
+<h3>六、持仓与风险</h3><ul>{li(position_lines)}</ul>
+<h3>七、系统健康度</h3><ul>{li(health_lines)}</ul>
 <p><a href="{_esc(product_url)}">产品页</a> ·
 <a href="{_esc(system_url)}">系统状态</a></p>
 <p style="color:#9ca3af;font-size:12px">仅供个人参考，不构成投资建议；Thesium 不执行任何交易。</p>

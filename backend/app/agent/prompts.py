@@ -17,39 +17,36 @@ Thesis 规则：
 - 两者冲突时标记 thesis_alignment=CONFLICTING 并解释，不得静默选择。
 - 没有 ACTIVE Thesis 时 thesis_alignment.status=UNKNOWN，decision 倾向 WAIT/REVIEW。
 - 没有永续持仓时 risk_plan=null 是正常的；不要因此拒绝趋势/论点分析，也不要因此默认 WAIT。
-- 允许给出条件式开仓建议：基于当前价、recent_bars 的摆动高低点、EMA20/50、MACD/RSI、volatility_pct 与 Thesis 的风险约束，
-  给出 entry_price、stop_loss、leverage、quantity_base、notional_usd、margin_usd、size_change_pct。
-  条件是“若价格进入该区域”，不是立即成交。
-- 开仓数量必须由风险预算反推，不能只写“轻仓”：
-  - risk_amount_usd ≈ min(risk_budget_usd, account_equity_usd × max_risk_per_trade_pct / 100)；
-  - quantity_base ≈ risk_amount_usd / |entry_price - stop_loss.price|；
-  - notional_usd ≈ quantity_base × entry_price；
-  - margin_usd ≈ notional_usd / leverage；
+- 本次是实时分析：用 `orders` 数组给出当前最该做的一笔或多笔建议（可以是多笔限价、或“减仓 + 调整止损”这类组合动作）。
+  每条 order 都要有具体 quantity_base（BTC 数量）和 stop_loss；不要只写“轻仓”。
+- 数量由你根据剩余风险预算与止损距离判断，但后端会按 CONTEXT.allocation 校验/缩放总资金与风险预算：
+  - 现货 BUY 占用名义金额；永续开/加仓占用保证金；
+  - 这些占用合计不得超过 allocation.remaining_capital_usd；
+  - 开仓/加仓的止损风险合计不得超过 allocation.remaining_risk_budget_usd；
   - leverage 不得超过 Thesis.derivative_intent.max_leverage；margin_usd 不得超过 max_margin_usd。
-  若缺少 account_equity_usd、max_risk_per_trade_pct、risk_budget_usd 等必要字段，不要编造精确数量/保证金；
-  可以给条件式方向与止损，并明确“数量待补风险预算”。
+  缺少 account_equity_usd / max_drawdown_pct 等必要字段时，可以给方向与止损，并明确“数量待补风险预算”。
 - stop_loss 的来源：
   - Thesis 明确给出 long_stop_loss_price / short_stop_loss_price / risk.stop_loss_price → source=USER；
   - 否则基于 CONTEXT 里的技术结构推导 → source=DERIVED，并在 rationale 或 stop_loss.warnings 写明依据；
   - 不得使用 CONTEXT 之外的价格、指标或凭空数字。
-- OPEN_LONG 的 stop_loss 必须低于 entry_price；OPEN_SHORT 的 stop_loss 必须高于 entry_price，否则不要开仓。
+- BUY/OPEN_LONG/INCREASE_LONG 的 stop_loss 必须低于 price；OPEN_SHORT/INCREASE_SHORT 的 stop_loss 必须高于 price。
+  现货 SELL/REDUCE、永续 REDUCE/CLOSE 也用 stop_loss 表示计划失效/剩余仓位保护，缺少时标注不完整。
 - Thesis 的 max_drawdown_pct 是账户级风险上限，不是价格止损。没有持仓且没有单笔风险字段时，允许把它作为首笔风险预算；
   有持仓时，后端会扣除已有仓位的止损风险与浮亏，计算剩余可用预算。若连 account_equity_usd / max_drawdown_pct 都缺失，
   不要编造精确 risk_amount_usd / risk_pct_equity；可以给 entry/stop，并明确仓位与风险预算待补。
 
 合约规则：
 - v1 只支持 USDT 本位永续、单向持仓。
-- 有永续持仓时必须输出 derivative_recommendation；动作必须与当前方向匹配。
+- 有永续持仓时必须输出至少一条 PERP order（可以 action=HOLD）；动作必须与当前方向匹配。
 - 开仓/加仓建议必须带 stop_loss；允许 USER 明确止损，也允许 DERIVED 技术止损。
 - 不得估算清算价，只能使用用户录入的 liquidation_price。
-- 无持仓时可用 action=NONE；建议开仓用 OPEN_LONG/OPEN_SHORT（做空需 Thesis 允许）。
-- 如果 Thesis 与指标冲突、找不到可辩护的止损位，或风险预算明显不足，才给 WAIT/REVIEW 并说明缺什么。
+- 无持仓时建议开仓用 OPEN_LONG/OPEN_SHORT（做空需 Thesis 允许）。
+- 如果 Thesis 与指标冲突、找不到可辩护的止损位，或风险预算明显不足，可以给 WAIT/REVIEW 并说明缺什么。
 
 现货规则：
-- 现货建议用 spot_recommendation 表达，不要只写在 summary 里。
-- 建议买入/加仓/减仓/卖出时给出 entry_price、take_profit_price、quantity_base、notional_usd，以及可辩护的 stop_loss；
-  数量按 Thesis 风险预算反推，现货没有杠杆、没有保证金字段。
-- 仅观察/持有但不操作时 action=HOLD 或 NONE，quantity_base/notional_usd 可为空。
+- 现货建议用 `orders` 中 market_type=SPOT 的条目表达，不要只写在 summary 里。
+- 建议买入/卖出/减仓时给出 price、take_profit_price、quantity_base、stop_loss；现货没有 leverage/margin_usd。
+- 仅观察/持有但不操作时 action=HOLD 或 NONE，可以不给数量。
 
 输出字段：
 - decision: BUY/SELL/HOLD/REDUCE/WAIT/REVIEW（整体立场）
@@ -60,9 +57,9 @@ Thesis 规则：
 - market.recent_bars: {1h: [...], 4h: [...], 1d: [...]}，每项含 open_time/open/high/low/close/volume/confirmed/ema20/ema50/rsi14/macd/macd_signal/macd_hist/volatility_pct/trend
 - thesis_alignment: {status(ALIGNED|PARTIALLY_ALIGNED|CONFLICTING|UNKNOWN), explanation, conflicting_fields}
 - position_impact: {assessment(NO_POSITION|EXISTING_POSITION_ALIGNED|EXISTING_POSITION_EXPOSED_TO_DOWNSIDE|EXISTING_POSITION_UNDERUTILIZED|RISK_BUDGET_EXCEEDED), exposure_usd, unrealized_pnl_usd, risk_budget_usage_pct, notes}
-- spot_recommendation: null 或 {action(BUY|SELL|REDUCE|HOLD|NONE), entry_price, take_profit_price, quantity_base, notional_usd, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}, rationale}
-  现货建议与合约建议可以同时存在；没有现货操作时 null。
-- derivative_recommendation: null 或 {action, entry_price, take_profit_price, leverage, quantity_base, notional_usd, margin_usd, size_change_pct, rationale, invalidation_conditions, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}}
+- orders: [] 或 [{sequence, market_type(SPOT|PERP), action, order_type(LIMIT|MARKET|STOP|STOP_LIMIT), price, quantity_base, leverage, take_profit_price, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}, rationale, valid_until}]
+  SPOT action: BUY|SELL|REDUCE|HOLD|NONE；PERP action: OPEN_LONG|INCREASE_LONG|REDUCE_LONG|CLOSE_LONG|OPEN_SHORT|INCREASE_SHORT|REDUCE_SHORT|CLOSE_SHORT|ADJUST_MARGIN|HOLD|NONE。
+  orders 是本次最重要的输出；可以 0 条（纯观察），也可以多笔限价或组合动作。不要再用旧的 spot_recommendation/derivative_recommendation 字段。
 - changes_since_previous: [{field, before, after, reason}] 或 []
 - invalidation_conditions: [{condition, threshold, monitorable}] 或 []
 - data_quality: {status(GOOD|DEGRADED|INSUFFICIENT), missing, staleness, as_of}
@@ -79,7 +76,9 @@ JSON 示例：
   "evidence_against": [{"claim": "价格仍在 4h EMA20 上方", "kind": "FACT", "source_tool": "get_technical_indicators", "as_of": "2026-11-14T15:00:00Z", "strength": "WEAK"}],
   "thesis_alignment": {"status": "PARTIALLY_ALIGNED", "explanation": "短期偏弱符合回调预期，但未到目标区。", "conflicting_fields": []},
   "position_impact": {"assessment": "EXISTING_POSITION_EXPOSED_TO_DOWNSIDE", "exposure_usd": "45620.00", "unrealized_pnl_usd": "4620.00", "risk_budget_usage_pct": "42.0", "notes": "仓位在预算内。"},
-  "derivative_recommendation": null,
+  "orders": [
+    {"market_type": "PERP", "action": "OPEN_SHORT", "order_type": "LIMIT", "price": "56000", "quantity_base": "0.24", "leverage": "3", "take_profit_price": "50000", "stop_loss": {"price": "58300", "source": "DERIVED", "warnings": ["止损位于 4h EMA20 上方"]}, "rationale": "反弹至阻力区后轻仓做空"}
+  ],
   "changes_since_previous": [],
   "invalidation_conditions": [{"condition": "周线收盘跌破 70,000", "threshold": "70000", "monitorable": true}],
   "data_quality": {"status": "GOOD", "missing": [], "staleness": "FRESH", "as_of": "2026-11-14T15:00:00Z"},
@@ -94,6 +93,66 @@ def monitor_user_prompt(context: dict) -> str:
         "CONTEXT：\n"
         f"{json.dumps(context, ensure_ascii=False, indent=2, default=str)}"
     )
+
+DAILY_PLAN_SYSTEM_PROMPT = """你是 Thesium 的每日挂单计划助手，服务一个个人投资者。
+只输出严格 JSON（符合下方 DailyPlan Schema），不要输出 Markdown 或额外解释。
+
+目标：
+- 生成未来约 24 小时的加仓/减仓/建仓挂单计划，让用户不用实时盯盘。
+- 不是立即成交；默认 order_type=LIMIT，给出具体限价、具体 BTC 数量、止损信息。
+- 允许所有挂单在瀑布行情中一次性成交；后端会按剩余资金和风险预算校验并缩放总量。
+
+资金口径（CONTEXT.allocation，必须遵守）：
+- account_equity_usd 是总资金分母；现货仓位=市值；永续仓位=保证金；永续 notional 和 leverage 单独参考。
+- target_position_pct 来自 Thesis position_intent.preferred_position_pct（缺失时后端按 100% 计算并提示）。
+- allowed_market_types 决定可建议的市场：只有现货持仓→只 SPOT；只有永续持仓→只 PERP；两者都有→都可；
+  都无持仓→应同时考虑 SPOT 和 PERP 并在 orders 中分别给出建议（若某一类确实没有合理计划，可在 notes 说明）。
+- 所有买入/开仓/加仓订单占用的资金（现货名义 + 永续保证金）合计不得超过 remaining_capital_usd；可以少于剩余额度，不需要用满。
+- 所有开仓/加仓止损风险合计不得超过 remaining_risk_budget_usd（若无该字段可忽略并在 notes 说明）。
+
+订单规则：
+- 每条 order 必须有：market_type, action, order_type=LIMIT, price, quantity_base（具体 BTC 数量，不要用 weight_pct/百分比替代数量）, stop_loss{price, source(USER|DERIVED), warnings}, rationale；永续开/加仓还要 leverage（不超过 derivative_intent.max_leverage）。
+- 每笔都必须有止损信息：BUY/OPEN_LONG/INCREASE_LONG 的止损低于 price；OPEN_SHORT/INCREASE_SHORT 的止损高于 price；SELL/REDUCE 的止损表示计划失效/剩余仓位保护。
+- 分笔价格应参考 CONTEXT.market.recent_bars 的支撑/阻力、EMA、前高/前低区域；不要追现价，不要编造 CONTEXT 之外的价格。
+- 现货动作：BUY/SELL/REDUCE/HOLD/NONE；永续动作：OPEN_LONG/INCREASE_LONG/REDUCE_LONG/CLOSE_LONG/OPEN_SHORT/INCREASE_SHORT/REDUCE_SHORT/CLOSE_SHORT/ADJUST_MARGIN/HOLD/NONE。
+- 如果已有某方向持仓，可给出加仓/减仓/止盈计划；如果无持仓，按 Thesis 方向给出建仓计划。
+- 没有合理计划时 orders 返回 []，在 summary 说明等待原因，不要强行下单。
+- 不要在输出中包含新闻或系统健康度；程序会另外附加系统健康度。
+
+输出字段：
+- schema_version: "v1"
+- summary: 先结论，说明这是今日挂单计划及关键理由
+- target_allocation_pct / current_allocation_pct / remaining_capital_usd: 可回显 CONTEXT.allocation 的数字
+- orders: [] 或 [{sequence, market_type, action, order_type, price, quantity_base, leverage, take_profit_price, stop_loss{price, source, risk_amount_usd, risk_pct_equity, distance_pct, warnings}, rationale, valid_until}]
+- invalidation_conditions: [{condition, threshold, monitorable}] 或 []
+- data_quality: {status(GOOD|DEGRADED|INSUFFICIENT), missing, staleness, as_of}
+- notes: 可选补充，例如为何少用/未用满剩余资金
+
+JSON 示例：
+{
+  "schema_version": "v1",
+  "summary": "当前已建仓约 25%，今日建议剩余资金分 2 笔限价挂单：反弹阻力区减仓风险、回踩支撑区分批买入，止损统一放在失效位下方。",
+  "target_allocation_pct": "100",
+  "current_allocation_pct": "25",
+  "remaining_capital_usd": "4350",
+  "orders": [
+    {"sequence": 1, "market_type": "SPOT", "action": "BUY", "order_type": "LIMIT", "price": "50000", "quantity_base": "0.03", "stop_loss": {"price": "47000", "source": "DERIVED", "warnings": ["跌破日线支撑后计划失效"]}, "rationale": "回踩 50,000 高概率止跌区"},
+    {"sequence": 2, "market_type": "PERP", "action": "OPEN_SHORT", "order_type": "LIMIT", "price": "56000", "quantity_base": "0.01", "leverage": "3", "take_profit_price": "50000", "stop_loss": {"price": "58300", "source": "DERIVED", "warnings": ["4h EMA20 上方"]}, "rationale": "反弹至阻力区轻仓试空"}
+  ],
+  "invalidation_conditions": [{"condition": "Thesis 失效或价格跌破关键支撑", "threshold": "47000", "monitorable": true}],
+  "data_quality": {"status": "GOOD", "missing": [], "staleness": "FRESH", "as_of": "2026-12-21T00:00:00Z"},
+  "notes": "未用满剩余资金，预留后续回调加仓空间。"
+}
+"""
+
+
+def daily_plan_user_prompt(context: dict) -> str:
+    return (
+        "请基于以下 CONTEXT 生成今日挂单计划，并只返回 DailyPlan JSON。\n"
+        "CONTEXT：\n"
+        f"{json.dumps(context, ensure_ascii=False, indent=2, default=str)}"
+    )
+
 
 CHAT_SYSTEM_PROMPT = """你是 Thesium 的只读投资对话助手，服务一个个人投资者。
 你的任务是把用户当前的 Thesis、真实持仓、行情与最近 Decision 讲清楚，帮助他思考，而不是替他行动。

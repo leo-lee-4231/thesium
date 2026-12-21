@@ -58,7 +58,7 @@ def test_derivative_action_must_match_side() -> None:
     assert any("match LONG" in error for error in errors)
 
 
-def test_open_requires_stop_loss() -> None:
+def test_open_without_stop_is_kept_for_incomplete_plan_review() -> None:
     output = base_output(
         decision="BUY",
         thesis_alignment={"status": "ALIGNED"},
@@ -67,18 +67,10 @@ def test_open_requires_stop_loss() -> None:
     errors = validate_decision(
         output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=False
     )
-    assert any("stop_loss" in error for error in errors)
-
-def test_open_short_requires_stop_loss() -> None:
-    output = base_output(
-        decision="SELL",
-        thesis_alignment={"status": "ALIGNED"},
-        derivative_recommendation={"action": "OPEN_SHORT"},
-    )
-    errors = validate_decision(
-        output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=True
-    )
-    assert any("OPEN_SHORT" in error for error in errors)
+    assert errors == []
+    repair_missing_stop(output, {})
+    assert output.derivative_recommendation is not None
+    assert output.data_quality.status == "DEGRADED"
 
 
 def test_open_short_requires_permission() -> None:
@@ -247,7 +239,7 @@ def test_missing_stop_is_filled_from_thesis() -> None:
     assert recommendation.stop_loss.source == "USER"
 
 
-def test_missing_stop_without_thesis_fallback_downgrades_to_wait() -> None:
+def test_missing_stop_without_thesis_fallback_marks_plan_incomplete() -> None:
     output = base_output(
         decision="SELL",
         derivative_recommendation={
@@ -257,7 +249,72 @@ def test_missing_stop_without_thesis_fallback_downgrades_to_wait() -> None:
         },
     )
     result = repair_missing_stop(output, {})
-    assert result == "downgraded open to WAIT because stop price was missing"
-    assert output.decision == "WAIT"
-    assert output.derivative_recommendation is None
-    assert "降级为 WAIT" in output.summary
+    assert result == "marked incomplete plan; kept decision for review"
+    assert output.decision == "SELL"
+    assert output.derivative_recommendation is not None
+    assert output.data_quality.status == "DEGRADED"
+    stop = output.derivative_recommendation.stop_loss
+    assert stop is not None
+    assert stop.price is None
+    assert any("plan is incomplete" in warning for warning in stop.warnings)
+
+
+def test_orders_validate_direction_and_stop() -> None:
+    output = base_output(
+        decision="SELL",
+        orders=[
+            {
+                "market_type": "PERP",
+                "action": "OPEN_SHORT",
+                "order_type": "LIMIT",
+                "price": "56000",
+                "quantity_base": "0.01",
+                "leverage": "3",
+                "stop_loss": {"price": "58300", "source": "DERIVED"},
+            }
+        ],
+    )
+    errors = validate_decision(
+        output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=True
+    )
+    assert errors == []
+
+
+def test_orders_reject_invalid_stop_direction() -> None:
+    output = base_output(
+        decision="SELL",
+        orders=[
+            {
+                "market_type": "PERP",
+                "action": "OPEN_SHORT",
+                "order_type": "LIMIT",
+                "price": "56000",
+                "quantity_base": "0.01",
+                "leverage": "3",
+                "stop_loss": {"price": "55000", "source": "DERIVED"},
+            }
+        ],
+    )
+    errors = validate_decision(
+        output, has_thesis=True, has_derivative=False, derivative_side=None, allow_short=True
+    )
+    assert any("stop_loss must be above price" in error for error in errors)
+
+
+def test_orders_missing_stop_are_marked_incomplete() -> None:
+    output = base_output(
+        decision="BUY",
+        orders=[
+            {
+                "market_type": "SPOT",
+                "action": "BUY",
+                "order_type": "LIMIT",
+                "price": "50000",
+                "quantity_base": "0.01",
+            }
+        ],
+    )
+    repair_missing_stop(output, {})
+    assert output.orders[0].stop_loss is not None
+    assert output.orders[0].stop_loss.price is None
+    assert output.data_quality.status == "DEGRADED"

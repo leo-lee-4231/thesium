@@ -251,10 +251,6 @@ onMounted(() => {
         <p v-if="digestMessage" class="notice">{{ digestMessage }}</p>
         <p v-if="digestError" class="error">{{ digestError }}</p>
         <template v-if="digest">
-          <div class="ops-row">
-            <span>新闻</span>
-            <strong>{{ digest.news_enabled ? '包含标题/链接' : '关闭' }}</strong>
-          </div>
           <div v-if="digest.last" class="ops-row">
             <span>最近一次</span>
             <strong>

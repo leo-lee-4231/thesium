@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -12,14 +12,11 @@ from app.agent.runtime import AgentError, AgentRuntime
 from app.application.digest_templates import build_daily_digest
 from app.application.email_service import EmailSettingsError, EmailSettingsService
 from app.application.market_service import MarketService
-from app.application.news_service import NewsService
 from app.application.ops_service import OpsService
 from app.core.users import LOCAL_USER_EMAIL
 from app.db.models import (
-    AgentRun,
     Asset,
     DailyDigest,
-    InvestmentDecision,
     InvestmentStream,
     NotificationPreference,
     User,
@@ -38,18 +35,6 @@ def _zone(name: str) -> ZoneInfo:
         return ZoneInfo(name)
     except ZoneInfoNotFoundError:
         return ZoneInfo("Asia/Shanghai")
-
-
-def _decision_payload(decision: InvestmentDecision | None) -> dict[str, object] | None:
-    if decision is None:
-        return None
-    return {
-        "id": decision.id,
-        "decision": decision.decision,
-        "priority": decision.priority,
-        "confidence": str(decision.confidence),
-        "summary": decision.summary,
-    }
 
 
 class DigestService:
@@ -97,60 +82,30 @@ class DigestService:
 
         analysis_error: str | None = None
         context: dict[str, object] | None = None
-        decision_row: InvestmentDecision | None = None
+        plan: dict[str, object] | None = None
         run_id: UUID | None = None
-        recent_cutoff = datetime.now(UTC) - timedelta(minutes=15)
-        recent_run = await self._session.scalar(
-            select(AgentRun)
-            .where(
-                AgentRun.stream_id == stream.id,
-                AgentRun.task_type == "MONITOR_ANALYSIS",
-                AgentRun.status == "SUCCEEDED",
-                AgentRun.started_at >= recent_cutoff,
-            )
-            .order_by(AgentRun.started_at.desc())
-            .limit(1)
-        )
-        if recent_run is not None:
-            run_id = recent_run.id
-            context = recent_run.input_context
-            decision_row = await self._session.scalar(
-                select(InvestmentDecision).where(
-                    InvestmentDecision.agent_run_id == recent_run.id
-                )
-            )
-        else:
-            try:
-                result = await AgentRuntime(self._session, self._market).run_monitor(stream.id)
-                run_id = result["run"].id
-                decision_row = result["decision"]
-                context = result.get("context")  # type: ignore[assignment]
-            except AgentError as exc:
-                analysis_error = f"{exc.code}: {exc.message}"
-                run_id = exc.run_id
-                logger.warning("daily digest analysis failed: %s", analysis_error)
-            except Exception as exc:  # noqa: BLE001 - digest must still be sent
-                analysis_error = f"{type(exc).__name__}: {exc}"
-                logger.exception("daily digest analysis failed")
+        try:
+            result = await AgentRuntime(self._session, self._market).run_daily_plan(stream.id)
+            run_id = result["run"].id  # type: ignore[union-attr]
+            plan = result.get("plan")  # type: ignore[assignment]
+            context = result.get("context")  # type: ignore[assignment]
+        except AgentError as exc:
+            analysis_error = f"{exc.code}: {exc.message}"
+            run_id = exc.run_id
+            logger.warning("daily digest plan failed: %s", analysis_error)
+        except Exception as exc:  # noqa: BLE001 - digest must still be sent
+            analysis_error = f"{type(exc).__name__}: {exc}"
+            logger.exception("daily digest plan failed")
 
         ops = await OpsService(self._session).summary(stream_id=stream.id)
-        news: list[dict[str, object]] = []
-        if prefs is None or prefs.news_enabled:
-            try:
-                news = await NewsService(self._session).refresh_and_latest(limit=10)
-            except Exception as exc:  # noqa: BLE001 - news is optional
-                logger.warning("daily digest news unavailable: %s", exc)
 
-        decision = _decision_payload(decision_row)
         subject, body_text, body_html = build_daily_digest(
             stream=stream,
             asset=asset,
-            context=context,  # type: ignore[arg-type]
-            decision=decision,
-            decision_summary=(decision_row.summary if decision_row is not None else None),
+            context=context,
+            plan=plan,
             analysis_error=analysis_error,
             ops=ops,
-            news=news,
             scheduled_for=scheduled_for,
         )
         digest = DailyDigest(
@@ -161,6 +116,7 @@ class DigestService:
             subject=subject,
             body_text=body_text,
             body_html=body_html,
+            plan=plan,
             agent_run_id=run_id,
             attempts=0,
         )

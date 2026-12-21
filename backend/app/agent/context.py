@@ -47,6 +47,7 @@ class MonitorContext:
     spot_position: dict[str, Any]
     derivative_position: dict[str, Any] | None
     risk_plan: dict[str, object] | None
+    allocation: dict[str, object]
     recent_decisions: list[dict[str, object]]
     context: dict[str, Any]
     digest: str
@@ -198,6 +199,113 @@ def risk_plan(thesis: InvestmentThesis | None, derivative: dict | None) -> dict[
         return {"error": exc.message}
 
 
+def _remaining_risk_budget(
+    thesis: InvestmentThesis | None,
+    derivative: dict[str, Any] | None,
+    plan: dict[str, object] | None,
+) -> Decimal | None:
+    content = (thesis.structured_content or {}) if thesis else {}
+    risk = content.get("risk") or {}
+    equity = _decimal(risk.get("account_equity_usd"))
+    drawdown = _decimal(risk.get("max_drawdown_pct"))
+    if equity is None or drawdown is None:
+        return None
+    total = equity * drawdown / Decimal("100")
+    consumed = Decimal("0")
+    if isinstance(plan, dict):
+        consumed += _decimal(plan.get("loss_at_stop_usd")) or Decimal("0")
+        if not plan.get("loss_at_stop_usd"):
+            consumed += _decimal(plan.get("risk_amount_usd")) or Decimal("0")
+    metrics = (derivative or {}).get("metrics") or {}
+    unrealized = _decimal(metrics.get("unrealized_pnl"))
+    if unrealized is not None and unrealized < 0:
+        consumed += abs(unrealized)
+    return max(Decimal("0"), total - consumed)
+
+
+def allocation_summary(
+    thesis: InvestmentThesis | None,
+    spot_position: dict[str, Any],
+    derivative_position: dict[str, Any] | None,
+    risk_plan_value: dict[str, object] | None,
+) -> dict[str, object]:
+    """Compute capital allocation deterministically for planning prompts.
+
+    Basis: account equity from Thesis risk. Spot allocation is market value;
+    perpetual allocation is margin (notional and leverage are reported separately).
+    """
+    content = (thesis.structured_content or {}) if thesis else {}
+    risk = content.get("risk") or {}
+    intent = content.get("position_intent") or {}
+    equity = _decimal(risk.get("account_equity_usd"))
+    target_pct = _decimal(intent.get("preferred_position_pct"))
+    target_source = "thesis"
+    warnings: list[str] = []
+    if target_pct is None:
+        target_pct = Decimal("100")
+        target_source = "default_100"
+        warnings.append("position_intent.preferred_position_pct missing; assuming 100%")
+
+    spot_state = spot_position.get("state") or {}
+    spot_metrics = spot_position.get("metrics") or {}
+    spot_qty = _decimal(spot_state.get("quantity")) or Decimal("0")
+    spot_value = _decimal(spot_metrics.get("market_value")) or Decimal("0")
+
+    derivative = derivative_position or {}
+    derivative_state = derivative.get("state") or {}
+    derivative_metrics = derivative.get("metrics") or {}
+    perp_qty = _decimal(derivative_state.get("quantity_base")) or Decimal("0")
+    perp_margin = _decimal(derivative_state.get("margin")) or Decimal("0")
+    perp_notional = _decimal(derivative_metrics.get("notional")) or Decimal("0")
+
+    allocated = spot_value + perp_margin
+    current_pct: Decimal | None = None
+    target_capital: Decimal | None = None
+    remaining: Decimal | None = None
+    remaining_pct: Decimal | None = None
+    if equity is not None and equity > 0:
+        current_pct = allocated / equity * Decimal("100")
+        target_capital = equity * target_pct / Decimal("100")
+        remaining = max(Decimal("0"), target_capital - allocated)
+        remaining_pct = remaining / equity * Decimal("100")
+    else:
+        warnings.append("risk.account_equity_usd missing; capital allocation cannot be computed")
+
+    allowed: list[str] = []
+    if spot_qty > 0:
+        allowed.append("SPOT")
+    if perp_qty > 0:
+        allowed.append("PERP")
+    if not allowed:
+        allowed = ["SPOT", "PERP"]
+
+    return {
+        "basis": "account_equity_usd",
+        "account_equity_usd": str(equity) if equity is not None else None,
+        "target_position_pct": str(target_pct),
+        "target_source": target_source,
+        "target_capital_usd": str(target_capital) if target_capital is not None else None,
+        "spot_quantity": str(spot_qty),
+        "spot_value_usd": str(spot_value),
+        "perp_quantity_base": str(perp_qty),
+        "perp_margin_usd": str(perp_margin),
+        "perp_notional_usd": str(perp_notional),
+        "allocated_capital_usd": str(allocated),
+        "current_allocation_pct": f"{current_pct:.2f}" if current_pct is not None else None,
+        "remaining_capital_usd": str(remaining) if remaining is not None else None,
+        "remaining_allocation_pct": f"{remaining_pct:.2f}" if remaining_pct is not None else None,
+        "allowed_market_types": allowed,
+        "has_spot_position": spot_qty > 0,
+        "has_perp_position": perp_qty > 0,
+        "remaining_risk_budget_usd": str(
+            _remaining_risk_budget(thesis, derivative_position, risk_plan_value)
+        )
+        if _remaining_risk_budget(thesis, derivative_position, risk_plan_value) is not None
+        else None,
+        "warnings": warnings,
+    }
+
+
 async def build_monitor_context(
     session: AsyncSession, market: MarketService, stream_id: UUID
 ) -> MonitorContext:
@@ -239,6 +347,7 @@ async def build_monitor_context(
     spot_position = await portfolio.spot(stream_id, quote.price)
     derivative_position = await portfolio.derivative(stream_id, perp_mark)
     plan = risk_plan(thesis, derivative_position)
+    allocation = allocation_summary(thesis, spot_position, derivative_position, plan)
 
     recent = await session.execute(
         select(InvestmentDecision)
@@ -276,6 +385,7 @@ async def build_monitor_context(
         "spot": spot_position,
         "derivative": derivative_position,
         "risk_plan": plan,
+        "allocation": allocation,
         "recent_decisions": recent_decisions,
         "data_quality": {
             "quote_staleness": quote.staleness,
@@ -320,6 +430,7 @@ async def build_monitor_context(
         spot_position=spot_position,
         derivative_position=derivative_position,
         risk_plan=plan,
+        allocation=allocation,
         recent_decisions=recent_decisions,
         context=context,
         digest=digest,
@@ -355,6 +466,11 @@ def source_list(ctx: MonitorContext) -> list[dict[str, object]]:
         {
             "tool": "get_portfolio",
             "label": "现货/永续持仓",
+            "as_of": datetime.now(UTC).isoformat(),
+        },
+        {
+            "tool": "get_allocation",
+            "label": "目标仓位与可用资金",
             "as_of": datetime.now(UTC).isoformat(),
         },
     ]

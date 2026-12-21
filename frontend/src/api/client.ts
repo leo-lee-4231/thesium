@@ -241,6 +241,22 @@ export interface StopLossPlan {
   warnings: string[]
 }
 
+export interface TradeOrder {
+  market_type: 'SPOT' | 'PERP'
+  action: string
+  order_type: string
+  price: string | null
+  quantity_base: string | null
+  notional_usd: string | null
+  margin_usd: string | null
+  leverage: string | null
+  take_profit_price: string | null
+  stop_loss: StopLossPlan | null
+  rationale: string
+  valid_until: string | null
+  sequence: number | null
+}
+
 export interface SpotRecommendation {
   action: string
   entry_price: string | null
@@ -290,6 +306,7 @@ export interface Decision {
   }
   spot_recommendation: SpotRecommendation | null
   derivative_recommendation: DerivativeRecommendation | null
+  orders: TradeOrder[]
   changes_since_previous: unknown[]
   invalidation_conditions: unknown[]
   data_quality: {
