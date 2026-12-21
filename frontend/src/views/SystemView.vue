@@ -61,6 +61,7 @@ async function runDigest(): Promise<void> {
     digestMessage.value = result.already_sent
       ? `今天已经发送过（${result.local_date}），未重复发送。`
       : `日报 ${result.status} · ${result.subject}`
+    window.dispatchEvent(new CustomEvent('thesium:daily-plan-changed'))
     await load()
   } catch (caught) {
     digestError.value = caught instanceof Error ? caught.message : '日报发送失败'

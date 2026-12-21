@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 
 import { api, type Asset, type Candle, type MarketOverview, type Stream } from '@/api/client'
 import BackButton from '@/components/BackButton.vue'
+import DailyPlanPanel from '@/components/DailyPlanPanel.vue'
 import DecisionPanel from '@/components/DecisionPanel.vue'
 import NotificationPanel from '@/components/NotificationPanel.vue'
 import PositionPanel from '@/components/PositionPanel.vue'
@@ -309,6 +310,7 @@ onMounted(() => {
     </section>
 
     <PositionPanel v-if="stream" :stream-id="stream.id" :symbol="symbol" />
+    <DailyPlanPanel v-if="stream" :stream-id="stream.id" :symbol="symbol" />
     <DecisionPanel v-if="stream" :stream-id="stream.id" />
     <NotificationPanel v-if="stream" :stream-id="stream.id" />
 

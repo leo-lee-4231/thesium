@@ -257,6 +257,53 @@ export interface TradeOrder {
   sequence: number | null
 }
 
+export interface DailyPlanAllocation {
+  account_equity_usd: string | null
+  target_position_pct: string | null
+  target_source?: string
+  current_allocation_pct: string | null
+  remaining_capital_usd: string | null
+  remaining_allocation_pct?: string | null
+  spot_target_pct?: string | null
+  spot_target_capital_usd?: string | null
+  spot_remaining_capital_usd?: string | null
+  perp_target_margin_pct?: string | null
+  perp_target_capital_usd?: string | null
+  perp_remaining_capital_usd?: string | null
+  spot_value_usd?: string | null
+  perp_margin_usd?: string | null
+  perp_notional_usd?: string | null
+  remaining_risk_budget_usd?: string | null
+  per_trade_risk_cap_usd?: string | null
+  risk_budget_rule?: string
+  allowed_market_types?: string[]
+  warnings?: string[]
+}
+
+export interface DailyPlanData {
+  schema_version?: string
+  summary: string
+  target_allocation_pct?: string | null
+  current_allocation_pct?: string | null
+  remaining_capital_usd?: string | null
+  orders: TradeOrder[]
+  invalidation_conditions: unknown[]
+  data_quality?: { status: string; missing: string[]; staleness?: string; as_of?: string | null }
+  notes?: string
+  warnings?: string[]
+  allocation?: DailyPlanAllocation | null
+}
+
+export interface DailyPlanBundle {
+  stream_id: string
+  date: string | null
+  status: string
+  sent_at: string | null
+  generated_at: string | null
+  error: string | null
+  plan: DailyPlanData | null
+}
+
 export interface SpotRecommendation {
   action: string
   entry_price: string | null
@@ -760,6 +807,8 @@ export const api = {
     }>(`/api/v1/ops/digest/run${streamId ? `?stream_id=${streamId}` : ''}`, {
       method: 'POST',
     }),
+  dailyPlan: (streamId: string) =>
+    request<DailyPlanBundle>(`/api/v1/streams/${streamId}/daily-plan`),
   opsStatus: (streamId?: string) =>
     request<OpsStatus>(`/api/v1/ops/status${streamId ? `?stream_id=${streamId}` : ''}`),
   notifications: (streamId?: string, limit = 30) =>

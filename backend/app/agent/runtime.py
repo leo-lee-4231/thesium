@@ -293,6 +293,7 @@ class AgentRuntime:
 
         latency_ms = int((time.monotonic() - started) * 1000)
         parsed_json = plan.model_dump(mode="json")
+        parsed_json["allocation"] = ctx.allocation
         run.status = "SUCCEEDED"
         run.finished_at = datetime.now(UTC)
         run.latency_ms = latency_ms

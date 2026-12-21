@@ -181,6 +181,57 @@ def _status_text(counts: dict[str, int] | None) -> str:
     return " / ".join(f"{key} {value}" for key, value in sorted(counts.items()))
 
 
+ORDER_ACTION_LABELS = {
+    "BUY": "买入",
+    "SELL": "卖出",
+    "REDUCE": "减仓",
+    "OPEN_LONG": "开多",
+    "INCREASE_LONG": "加多",
+    "REDUCE_LONG": "减多",
+    "CLOSE_LONG": "平多",
+    "OPEN_SHORT": "开空",
+    "INCREASE_SHORT": "加空",
+    "REDUCE_SHORT": "减空",
+    "CLOSE_SHORT": "平空",
+    "ADJUST_MARGIN": "调整保证金",
+    "HOLD": "持有观察",
+    "NONE": "不操作",
+}
+
+
+def _order_action_label(action: object) -> str:
+    return ORDER_ACTION_LABELS.get(str(action or ""), str(action or "操作"))
+
+
+def _plain_action_lines(plan: dict[str, Any] | None) -> list[str]:
+    orders = (plan or {}).get("orders") or []
+    if not orders:
+        return ["- 今天没有建议挂单，继续观察。"]
+    lines: list[str] = []
+    for index, order in enumerate(orders, start=1):
+        market = "现货" if order.get("market_type") == "SPOT" else "永续"
+        action = _order_action_label(order.get("action"))
+        price = _fmt(order.get("price"))
+        quantity = _fmt(order.get("quantity_base"), 8)
+        line = f"- {index}. {market}{action}：在 {price} 挂限价单，数量 {quantity} BTC"
+        if order.get("notional_usd") is not None:
+            line += f"（约 {_fmt(order.get('notional_usd'))} USDT）"
+        if order.get("margin_usd") is not None:
+            line += f"，保证金约 {_fmt(order.get('margin_usd'))} USDT"
+        if order.get("leverage") is not None:
+            line += f"，{_fmt(order.get('leverage'), 2)}x 杠杆"
+        stop = order.get("stop_loss") or {}
+        if stop.get("price") is not None:
+            line += f"；成交后止损 {_fmt(stop.get('price'))}"
+            if stop.get("risk_amount_usd") is not None:
+                line += f"，最多亏约 {_fmt(stop.get('risk_amount_usd'))} USDT"
+        if order.get("take_profit_price") is not None:
+            line += f"；目标 {_fmt(order.get('take_profit_price'))}"
+        lines.append(line)
+    lines.append("- 价格没有到就不成交；若计划失效，取消未成交挂单，下个日报重新评估。")
+    return lines
+
+
 def _allocation_lines(context: dict[str, Any] | None) -> list[str]:
     allocation = (context or {}).get("allocation") or {}
     if not allocation:
@@ -330,6 +381,7 @@ def build_daily_digest(
     position_lines = _position_lines(context)
     health_lines = _health_lines(ops)
     allocation_lines = _allocation_lines(context)
+    plain_action_lines = _plain_action_lines(plan)
     order_lines = _order_lines(plan)
     invalidation_lines = _plan_invalidation_lines(plan)
     summary = (plan or {}).get("summary") or ""
@@ -344,7 +396,9 @@ def build_daily_digest(
     if analysis_error:
         text_lines.append(f"- 计划生成失败：{analysis_error}")
     elif plan:
-        text_lines.append(f"- {summary}")
+        text_lines.append("今天做什么：")
+        text_lines.extend(plain_action_lines)
+        text_lines.append(f"- 计划说明：{summary}")
         if plan_notes:
             text_lines.append(f"- {plan_notes}")
         for warning in plan_warnings:
@@ -401,9 +455,16 @@ def build_daily_digest(
         plan_html = "<p>今日没有生成计划。</p>"
 
     invalidation_html = "".join(f"<li>{_esc(line[2:])}</li>" for line in invalidation_lines)
+    plain_html = "".join(f"<li>{_esc(line[2:])}</li>" for line in plain_action_lines)
+    plain_section = (
+        f"<h3>今天做什么</h3><ul>{plain_html}</ul>"
+        if plan and not analysis_error
+        else ""
+    )
     body_html = f"""<!doctype html>
 <html lang="zh-CN"><body style="font-family:system-ui,sans-serif;line-height:1.7;color:#1f2937">
 <h2>{_esc(asset.name)}（{_esc(asset.symbol)}）每日挂单计划 · {_esc(date_label)}</h2>
+{plain_section}
 <h3>一、今日计划</h3>{plan_html}
 <h3>二、资金与仓位</h3><ul>{li(allocation_lines)}</ul>
 <h3>三、挂单明细</h3>{_orders_html((plan or {}).get("orders") or [])}

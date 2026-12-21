@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas import StreamCreate, StreamOut
+from app.application.daily_plan_service import DailyPlanService
 from app.core.users import LOCAL_USER_EMAIL
 from app.db.models import Asset, Instrument, InvestmentStream, User
 from app.db.session import get_session
@@ -133,3 +134,13 @@ async def get_stream(
         raise HTTPException(status_code=404, detail="stream not found")
     stream, asset, instrument = row
     return _to_out(stream, asset, instrument)
+
+
+@router.get("/{stream_id}/daily-plan")
+async def get_daily_plan(
+    stream_id: UUID, session: AsyncSession = Depends(get_session)
+) -> dict[str, object]:
+    result = await DailyPlanService(session).latest(stream_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="stream not found")
+    return result

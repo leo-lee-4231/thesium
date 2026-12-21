@@ -102,6 +102,8 @@ def test_build_digest_contains_plan_and_health_without_news() -> None:
     )
     assert "每日挂单计划" in subject
     assert "今日计划" in text
+    assert "今天做什么" in text
+    assert "买入" in text
     assert "资金与仓位" in text
     assert "50,000" in text
     assert "系统健康度" in text

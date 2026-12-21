@@ -2788,3 +2788,23 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+.plain-plan-actions {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(10, 14, 19, 0.3);
+}
+
+.plain-plan-actions h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.plain-plan-actions ol {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.8;
+}
