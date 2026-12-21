@@ -156,3 +156,37 @@ async def test_network_error_includes_exception_type(monkeypatch: pytest.MonkeyP
             await provider.close()
     assert error.value.code == "UPSTREAM_UNAVAILABLE"
     assert "ReadError" in error.value.message
+
+
+@respx.mock
+async def test_instrument_spec_parses_swap_contract_size() -> None:
+    respx.get("https://www.okx.com/api/v5/public/instruments").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "code": "0",
+                "msg": "",
+                "data": [
+                    {
+                        "instType": "SWAP",
+                        "instId": "BTC-USDT-SWAP",
+                        "ctVal": "0.01",
+                        "ctValCcy": "BTC",
+                        "minSz": "1",
+                        "lotSz": "1",
+                        "tickSz": "0.1",
+                    }
+                ],
+            },
+        )
+    )
+    provider = OKXProvider()
+    try:
+        spec = await provider.get_instrument_spec("BTC-USDT-SWAP")
+    finally:
+        await provider.close()
+    assert spec.market_type == "SWAP"
+    assert spec.contract_size == Decimal("0.01")
+    assert spec.min_size == Decimal("1")
+    assert spec.size_step == Decimal("1")
+    assert spec.tick_size == Decimal("0.1")

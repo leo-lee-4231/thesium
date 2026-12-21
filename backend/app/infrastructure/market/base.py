@@ -44,6 +44,18 @@ class Candle:
 
 
 @dataclass(frozen=True)
+class InstrumentSpec:
+    instrument: str
+    market_type: str
+    contract_size: Decimal
+    contract_value_currency: str | None
+    min_size: Decimal | None
+    size_step: Decimal | None
+    tick_size: Decimal | None
+    source: str
+
+
+@dataclass(frozen=True)
 class DerivativesOverview:
     instrument: str
     mark_price: Decimal
@@ -67,6 +79,9 @@ class MarketDataProvider(Protocol):
     ) -> list[Candle]: ...
 
     async def get_derivatives_overview(self, symbol: str) -> DerivativesOverview: ...
+
+    async def get_instrument_spec(self, symbol: str) -> InstrumentSpec: ...
+
 
 class InstrumentNotFound(Exception):
     def __init__(self, message: str) -> None:

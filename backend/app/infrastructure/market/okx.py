@@ -9,6 +9,7 @@ import httpx
 from app.infrastructure.market.base import (
     Candle,
     DerivativesOverview,
+    InstrumentSpec,
     MarketProviderError,
     Quote,
     Timeframe,
@@ -224,6 +225,25 @@ class OKXProvider:
             fetched_at=fetched_at,
             source=self.name,
             staleness=self._staleness(market_time, fetched_at, 600),
+        )
+
+    async def get_instrument_spec(self, symbol: str) -> InstrumentSpec:
+        inst_type = "SWAP" if symbol.endswith("-SWAP") else "SPOT"
+        data = await self._request(
+            "/api/v5/public/instruments",
+            {"instType": inst_type, "instId": symbol},
+        )
+        item = data[0]
+        contract_size = _decimal(item.get("ctVal")) or Decimal("1")
+        return InstrumentSpec(
+            instrument=symbol,
+            market_type=inst_type,
+            contract_size=contract_size,
+            contract_value_currency=item.get("ctValCcy"),
+            min_size=_decimal(item.get("minSz")),
+            size_step=_decimal(item.get("lotSz")),
+            tick_size=_decimal(item.get("tickSz")),
+            source=self.name,
         )
 
     @staticmethod

@@ -153,6 +153,10 @@ onMounted(() => {
         计划不完整：{{ latest.data_quality.missing.join(' · ') }}；仅供观察，不建议直接执行；邮件仍会提醒变化。
       </p>
 
+      <p v-if="latest.data_quality.warnings?.length" class="warning-inline">
+        <span v-for="warning in latest.data_quality.warnings" :key="warning">{{ warning }}</span>
+      </p>
+
       <p v-if="latest.thesis_alignment.explanation" class="muted">
         {{ latest.thesis_alignment.explanation }}
       </p>
@@ -202,6 +206,28 @@ onMounted(() => {
         </div>
 
         <p v-if="order.rationale" class="trade-rationale">{{ order.rationale }}</p>
+        <p v-if="order.quantity_contracts || order.contract_size" class="execution-meta">
+          执行参数：
+          <template v-if="order.instrument">{{ order.instrument }} · </template>
+          <template v-if="order.quantity_contracts">张数 {{ order.quantity_contracts }} · </template>
+          <template v-if="order.contract_size">合约面值 {{ order.contract_size }} · </template>
+          <template v-if="order.min_size">最小下单 {{ order.min_size }} · </template>
+          <template v-if="order.size_step">步长 {{ order.size_step }} · </template>
+          <template v-if="order.tick_size">tick {{ order.tick_size }} · </template>
+          <template v-if="order.time_in_force">TIF {{ order.time_in_force }} · </template>
+          <template v-if="order.reduce_only">reduce-only · </template>
+          <template v-if="order.margin_mode">{{ order.margin_mode }}</template>
+        </p>
+        <p
+          v-if="order.stop_loss?.price_risk_usd || order.stop_loss?.fees_usd"
+          class="execution-meta"
+        >
+          风险明细：价差 {{ fmtNumber(order.stop_loss?.price_risk_usd) }} + 手续费
+          {{ fmtNumber(order.stop_loss?.fees_usd) }} + 滑点
+          {{ fmtNumber(order.stop_loss?.slippage_usd) }} + 资金费
+          {{ fmtNumber(order.stop_loss?.funding_usd) }} = 总风险
+          {{ fmtNumber(order.stop_loss?.risk_amount_usd) }} USDT
+        </p>
         <div v-if="order.stop_loss?.warnings?.length" class="trade-warnings">
           <span v-for="warning in order.stop_loss.warnings" :key="warning">{{ warning }}</span>
         </div>

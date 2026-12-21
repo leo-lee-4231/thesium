@@ -25,6 +25,7 @@ from app.domain.decision import (
     repair_missing_stop,
     validate_decision,
 )
+from app.domain.order_policy import filter_orders_by_thesis
 from app.domain.trade_plan import apply_order_plan, apply_trade_plan
 from app.infrastructure.llm.client import LLMClient, LLMError, LLMNotConfigured
 
@@ -69,6 +70,34 @@ def _legacy_to_orders(output: DecisionOutput) -> None:
                 size_change_pct=derivative.size_change_pct,
             )
         )
+
+
+def _spot_quantity(ctx: object) -> Decimal:
+    value = (
+        (getattr(ctx, "spot_position", {}) or {}).get("state") or {}
+    ).get("quantity")
+    try:
+        return Decimal(str(value or "0"))
+    except Exception:  # noqa: BLE001
+        return Decimal("0")
+
+
+def _derivative_quantity(ctx: object) -> Decimal:
+    value = (
+        (getattr(ctx, "derivative_position", None) or {}).get("state") or {}
+    ).get("quantity_base")
+    try:
+        return Decimal(str(value or "0"))
+    except Exception:  # noqa: BLE001
+        return Decimal("0")
+
+
+def _derivative_side(ctx: object) -> str | None:
+    state = (
+        (getattr(ctx, "derivative_position", None) or {}).get("state") or {}
+    )
+    side = state.get("side")
+    return str(side) if side in {"LONG", "SHORT"} else None
 
 
 class AgentError(Exception):
@@ -149,12 +178,29 @@ class AgentRuntime:
                 risk_plan=ctx.risk_plan,
             )
             _legacy_to_orders(output)
+            constraint_warnings = filter_orders_by_thesis(
+                output.orders,
+                thesis_content,
+                spot_quantity=_spot_quantity(ctx),
+                derivative_side=_derivative_side(ctx),
+                derivative_quantity=_derivative_quantity(ctx),
+            )
+            if constraint_warnings:
+                output.data_quality.status = "DEGRADED"
+                output.data_quality.warnings.extend(constraint_warnings)
+            # New decisions use orders only; legacy fields remain for old rows.
+            output.spot_recommendation = None
+            output.derivative_recommendation = None
             warnings.extend(
                 apply_order_plan(
                     output.orders,
                     thesis_content,
                     allocation=ctx.allocation,
                     derivative_position=ctx.derivative_position,
+                    instrument_specs=ctx.instrument_specs,
+                    funding_rate=(
+                        ctx.derivatives.funding_rate if ctx.derivatives is not None else None
+                    ),
                 )
             )
             if warnings:
@@ -260,11 +306,28 @@ class AgentRuntime:
                 allowed_market_types=allowed_market_types,
                 thesis_content=thesis_content,
             )
+            constraint_warnings = filter_orders_by_thesis(
+                plan.orders,
+                thesis_content,
+                spot_quantity=_spot_quantity(ctx),
+                derivative_side=_derivative_side(ctx),
+                derivative_quantity=_derivative_quantity(ctx),
+            )
+            if constraint_warnings:
+                plan.data_quality.status = "DEGRADED"
+                plan.data_quality.warnings.extend(constraint_warnings)
+                for warning in constraint_warnings:
+                    if warning not in plan.warnings:
+                        plan.warnings.append(warning)
             warnings = apply_order_plan(
                 plan.orders,
                 thesis_content,
                 allocation=ctx.allocation,
                 derivative_position=ctx.derivative_position,
+                instrument_specs=ctx.instrument_specs,
+                funding_rate=(
+                    ctx.derivatives.funding_rate if ctx.derivatives is not None else None
+                ),
             )
             for warning in warnings:
                 if warning not in plan.warnings:

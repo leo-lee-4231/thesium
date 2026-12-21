@@ -233,11 +233,15 @@ export interface EvidenceItem {
 }
 
 export interface StopLossPlan {
-  price: string
+  price: string | null
   source: 'USER' | 'DERIVED'
   risk_amount_usd: string | null
   risk_pct_equity: string | null
   distance_pct: string | null
+  price_risk_usd?: string | null
+  fees_usd?: string | null
+  slippage_usd?: string | null
+  funding_usd?: string | null
   warnings: string[]
 }
 
@@ -255,6 +259,16 @@ export interface TradeOrder {
   rationale: string
   valid_until: string | null
   sequence: number | null
+  instrument?: string | null
+  quantity_contracts?: string | null
+  contract_size?: string | null
+  min_size?: string | null
+  size_step?: string | null
+  tick_size?: string | null
+  time_in_force?: string
+  reduce_only?: boolean
+  post_only?: boolean
+  margin_mode?: 'ISOLATED' | 'CROSS' | null
 }
 
 export interface DailyPlanAllocation {
@@ -359,6 +373,7 @@ export interface Decision {
   data_quality: {
     status: string
     missing: string[]
+    warnings?: string[]
     staleness: string
     as_of: string | null
   }

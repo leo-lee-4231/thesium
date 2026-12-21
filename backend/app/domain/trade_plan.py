@@ -212,17 +212,73 @@ _ORDER_CAPITAL_ACTIONS = {
 _RISK_ACTIONS = {"BUY", "OPEN_LONG", "OPEN_SHORT", "INCREASE_LONG", "INCREASE_SHORT"}
 
 
+_FEE_RATE_PCT = Decimal("0.05")
+_SLIPPAGE_PCT = Decimal("0.05")
+_FUNDING_INTERVALS_PER_DAY = Decimal("3")
+
+
+def _align_quantity(
+    quantity: Decimal, spec: dict[str, Any] | None, is_perp: bool
+) -> tuple[Decimal, Decimal | None]:
+    if not spec:
+        return quantity, None
+    if is_perp:
+        contract_size = _decimal(spec.get("contract_size"))
+        step = _decimal(spec.get("size_step")) or Decimal("1")
+        min_size = _decimal(spec.get("min_size")) or step
+        if contract_size is None or contract_size <= 0 or step <= 0:
+            return quantity, None
+        raw_contracts = quantity / contract_size
+        contracts = (raw_contracts / step).to_integral_value(rounding=ROUND_DOWN) * step
+        if min_size is not None and contracts < min_size:
+            return Decimal("0"), Decimal("0")
+        return contracts * contract_size, contracts
+    step = _decimal(spec.get("size_step"))
+    min_size = _decimal(spec.get("min_size"))
+    if step is not None and step > 0:
+        quantity = (quantity / step).to_integral_value(rounding=ROUND_DOWN) * step
+    if min_size is not None and quantity < min_size:
+        return Decimal("0"), None
+    return quantity, None
+
+
+def _risk_components(
+    quantity: Decimal,
+    price: Decimal,
+    stop: Decimal | None,
+    notional: Decimal,
+    is_perp: bool,
+    funding_rate: Decimal | None,
+) -> tuple[Decimal | None, Decimal, Decimal, Decimal, Decimal | None]:
+    if stop is None:
+        return None, Decimal("0"), Decimal("0"), Decimal("0"), None
+    price_risk = quantity * abs(price - stop)
+    fees = notional * _FEE_RATE_PCT / Decimal("100") * Decimal("2")
+    slippage = notional * _SLIPPAGE_PCT / Decimal("100")
+    funding_value = _decimal(funding_rate) or Decimal("0")
+    funding = (
+        abs(funding_value) * notional * _FUNDING_INTERVALS_PER_DAY
+        if is_perp
+        else Decimal("0")
+    )
+    total = price_risk + fees + slippage + funding
+    return price_risk, fees, slippage, funding, total
+
+
 def apply_order_plan(
     orders: list[TradeOrder],
     thesis_content: dict[str, Any],
     *,
     allocation: dict[str, Any] | None = None,
     derivative_position: dict[str, Any] | None = None,
+    instrument_specs: dict[str, dict[str, Any]] | None = None,
+    funding_rate: Decimal | None = None,
 ) -> list[str]:
     """Fill derived sizing fields on trade orders and enforce capital/risk caps.
 
     Model-provided quantities are preserved unless they would exceed the
     remaining capital or risk budget; in that case they are scaled down.
+    All derived fields (notional/margin/contracts/risk) are owned by this function.
     """
     if not orders:
         return []
@@ -259,8 +315,48 @@ def apply_order_plan(
     warnings: list[str] = []
     for order in orders:
         action = order.action
+        # Derived fields are backend-owned; never trust model arithmetic.
+        order.notional_usd = None
+        order.margin_usd = None
+        order.quantity_contracts = None
+        order.contract_size = None
+        order.min_size = None
+        order.size_step = None
+        order.tick_size = None
+        if order.stop_loss is not None:
+            order.stop_loss.risk_amount_usd = None
+            order.stop_loss.risk_pct_equity = None
+            order.stop_loss.distance_pct = None
+            order.stop_loss.price_risk_usd = None
+            order.stop_loss.fees_usd = None
+            order.stop_loss.slippage_usd = None
+            order.stop_loss.funding_usd = None
         if action in {"HOLD", "NONE"}:
             continue
+
+        is_perp = order.market_type == "PERP"
+        spec = (instrument_specs or {}).get("SWAP" if is_perp else "SPOT")
+        if spec:
+            order.instrument = spec.get("instrument")  # type: ignore[assignment]
+            order.contract_size = _fmt(
+                _decimal(spec.get("contract_size")) or Decimal("1"), _QTY_QUANT
+            )
+            order.min_size = (
+                _fmt(_decimal(spec.get("min_size")) or Decimal("0"), _QTY_QUANT)
+                if spec.get("min_size") is not None
+                else None
+            )
+            order.size_step = (
+                _fmt(_decimal(spec.get("size_step")) or Decimal("0"), _QTY_QUANT)
+                if spec.get("size_step") is not None
+                else None
+            )
+            order.tick_size = (
+                _fmt(_decimal(spec.get("tick_size")) or Decimal("0"), _QTY_QUANT)
+                if spec.get("tick_size") is not None
+                else None
+            )
+
         price = _decimal(order.price)
         if price is None or price <= 0:
             warnings.append(f"order missing valid price: action={action}")
@@ -283,8 +379,13 @@ def apply_order_plan(
             warnings.append(f"order quantity must be > 0: action={action}")
             continue
 
+        quantity, contracts = _align_quantity(quantity, spec, is_perp)
+        if quantity <= 0:
+            warnings.append(f"order quantity below exchange minimum: action={action}")
+            continue
+
         leverage = _decimal(order.leverage)
-        if order.market_type == "PERP":
+        if is_perp:
             if leverage is None:
                 leverage = current_leverage or max_leverage
             if leverage is not None and leverage <= 0:
@@ -292,8 +393,10 @@ def apply_order_plan(
             if max_leverage is not None and leverage is not None and leverage > max_leverage:
                 leverage = max_leverage
                 warnings.append(f"leverage capped at max_leverage={_fmt(max_leverage, _PCT_QUANT)}")
-
-        is_perp = order.market_type == "PERP"
+        if is_perp and order.margin_mode is None:
+            order.margin_mode = "ISOLATED"
+        if is_perp and action in {"REDUCE_LONG", "REDUCE_SHORT", "CLOSE_LONG", "CLOSE_SHORT"}:
+            order.reduce_only = True
 
         notional, margin = _order_amounts(quantity, price, is_perp, leverage)
         consumes_capital = (
@@ -309,15 +412,16 @@ def apply_order_plan(
             and max_margin is not None
             and margin > max_margin
         ):
-            scale = max_margin / margin
-            quantity *= scale
-            notional, margin = _order_amounts(quantity, price, is_perp, leverage)
+            quantity *= max_margin / margin
+            quantity, contracts, notional, margin = _recalc_order(
+                quantity, spec, is_perp, price, leverage
+            )
             cost = margin
             warnings.append(
                 f"quantity reduced to respect max_margin_usd={_fmt(max_margin, _USD_QUANT)}"
             )
 
-        # Cap by the market-specific budget when available, otherwise total capital.
+        # Cap by market-specific budget when available, otherwise total capital.
         market_available = (
             remaining_by_market.get(order.market_type)
             if remaining_by_market
@@ -328,39 +432,47 @@ def apply_order_plan(
                 warnings.append(f"no remaining capital for order action={action}")
                 continue
             if cost > market_available:
-                scale = market_available / cost
-                quantity *= scale
-                notional, margin = _order_amounts(quantity, price, is_perp, leverage)
+                quantity *= market_available / cost
+                quantity, contracts, notional, margin = _recalc_order(
+                    quantity, spec, is_perp, price, leverage
+                )
                 cost = notional if order.market_type == "SPOT" else margin
                 warnings.append(
                     f"order quantity scaled to remaining capital: action={action}"
                 )
 
-        risk_amount = (
-            quantity * distance
-            if distance is not None and action in _RISK_ACTIONS
-            else None
+        price_risk, fees, slippage, funding, total_risk = _risk_components(
+            quantity, price, stop, notional, is_perp, funding_rate
         )
-
-        # Cap by remaining risk budget and by the per-trade risk cap if present.
         risk_cap = remaining_risk
         if per_trade_cap is not None and risk_cap is not None:
             risk_cap = min(risk_cap, per_trade_cap)
         elif per_trade_cap is not None:
             risk_cap = per_trade_cap
-        if action in _RISK_ACTIONS and risk_amount is not None and risk_cap is not None:
+        if (
+            action in _RISK_ACTIONS
+            and total_risk is not None
+            and risk_cap is not None
+        ):
             if risk_cap <= 0:
                 warnings.append(f"no remaining risk budget for action={action}")
                 continue
-            if risk_amount > risk_cap:
-                scale = risk_cap / risk_amount
-                quantity *= scale
-                notional, margin = _order_amounts(quantity, price, is_perp, leverage)
+            if total_risk > risk_cap:
+                quantity *= risk_cap / total_risk
+                quantity, contracts, notional, margin = _recalc_order(
+                    quantity, spec, is_perp, price, leverage
+                )
                 cost = notional if order.market_type == "SPOT" else margin
-                risk_amount = quantity * distance
+                price_risk, fees, slippage, funding, total_risk = _risk_components(
+                    quantity, price, stop, notional, is_perp, funding_rate
+                )
                 warnings.append(
                     f"order quantity scaled to remaining risk budget: action={action}"
                 )
+
+        if quantity <= 0:
+            warnings.append(f"order quantity below exchange minimum after sizing: {action}")
+            continue
 
         if consumes_capital and cost is not None:
             if order.market_type in remaining_by_market:
@@ -369,10 +481,17 @@ def apply_order_plan(
                 )
             if remaining_capital is not None:
                 remaining_capital = max(Decimal("0"), remaining_capital - cost)
-        if action in _RISK_ACTIONS and risk_amount is not None and remaining_risk is not None:
-            remaining_risk = max(Decimal("0"), remaining_risk - risk_amount)
+        if (
+            action in _RISK_ACTIONS
+            and total_risk is not None
+            and remaining_risk is not None
+        ):
+            remaining_risk = max(Decimal("0"), remaining_risk - total_risk)
 
         order.quantity_base = _fmt(quantity, _QTY_QUANT)
+        order.quantity_contracts = (
+            _fmt(contracts, _QTY_QUANT) if contracts is not None else None
+        )
         order.notional_usd = _fmt(notional, _USD_QUANT)
         order.margin_usd = _fmt(margin, _USD_QUANT) if margin is not None else None
         if leverage is not None:
@@ -384,14 +503,33 @@ def apply_order_plan(
             order.stop_loss.distance_pct = _fmt(
                 distance / price * Decimal("100"), _PCT_QUANT
             )
-            if risk_amount is not None:
-                order.stop_loss.risk_amount_usd = _fmt(risk_amount, _USD_QUANT)
+            if action in _RISK_ACTIONS and total_risk is not None:
+                order.stop_loss.price_risk_usd = _fmt(price_risk or Decimal("0"), _USD_QUANT)
+                order.stop_loss.fees_usd = _fmt(fees, _USD_QUANT)
+                order.stop_loss.slippage_usd = _fmt(slippage, _USD_QUANT)
+                order.stop_loss.funding_usd = _fmt(funding, _USD_QUANT)
+                order.stop_loss.risk_amount_usd = _fmt(total_risk, _USD_QUANT)
                 if equity is not None and equity > 0:
                     order.stop_loss.risk_pct_equity = _fmt(
-                        risk_amount / equity * Decimal("100"), _PCT_QUANT
+                        total_risk / equity * Decimal("100"), _PCT_QUANT
                     )
+                cost_note = "risk_amount includes estimated fees/slippage/funding"
+                if cost_note not in order.stop_loss.warnings:
+                    order.stop_loss.warnings.append(cost_note)
 
     return warnings
+
+
+def _recalc_order(
+    quantity: Decimal,
+    spec: dict[str, Any] | None,
+    is_perp: bool,
+    price: Decimal,
+    leverage: Decimal | None,
+) -> tuple[Decimal, Decimal | None, Decimal, Decimal | None]:
+    q, contracts = _align_quantity(quantity, spec, is_perp)
+    notional, margin = _order_amounts(q, price, is_perp, leverage)
+    return q, contracts, notional, margin
 
 
 def _order_amounts(

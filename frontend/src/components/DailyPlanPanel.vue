@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-import { api, type DailyPlanBundle, type TradeOrder } from '@/api/client'
+import {
+  api,
+  type DailyPlanBundle,
+  type DerivativeEventInput,
+  type SpotEventInput,
+  type TradeOrder,
+} from '@/api/client'
 
 const props = defineProps<{
   streamId: string
@@ -11,6 +17,9 @@ const props = defineProps<{
 const bundle = ref<DailyPlanBundle | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
+const recording = ref<string | null>(null)
+const recordMessage = ref<string | null>(null)
+const recordError = ref<string | null>(null)
 
 const ACTION_LABELS: Record<string, string> = {
   BUY: '买入',
@@ -97,6 +106,120 @@ const invalidations = computed(() =>
   (plan.value?.invalidation_conditions ?? []).map(invalidationText).filter(Boolean),
 )
 
+function spotPayload(order: TradeOrder): SpotEventInput {
+  if (!order.price || !order.quantity_base) {
+    throw new Error('计划缺少价格或数量，无法记录成交')
+  }
+  if (order.action === 'BUY') {
+    return {
+      kind: 'BUY',
+      quantity: order.quantity_base,
+      price: order.price,
+      fee: '0',
+      occurred_at: new Date().toISOString(),
+      note: `daily plan ${bundle.value?.date ?? ''}`,
+    }
+  }
+  if (order.action === 'SELL' || order.action === 'REDUCE') {
+    return {
+      kind: 'SELL',
+      quantity: order.quantity_base,
+      price: order.price,
+      fee: '0',
+      occurred_at: new Date().toISOString(),
+      note: `daily plan ${bundle.value?.date ?? ''}`,
+    }
+  }
+  throw new Error(`暂不支持按计划记录现货动作：${order.action}`)
+}
+
+function derivativePayload(order: TradeOrder): DerivativeEventInput {
+  if (!order.price) throw new Error('计划缺少价格，无法记录成交')
+  const side = order.action.endsWith('_SHORT') ? ('SHORT' as const) : ('LONG' as const)
+  const base = {
+    occurred_at: new Date().toISOString(),
+    note: `daily plan ${bundle.value?.date ?? ''}`,
+    margin_mode: order.margin_mode ?? ('ISOLATED' as const),
+    fee: '0',
+  }
+  if (order.action === 'OPEN_LONG' || order.action === 'OPEN_SHORT') {
+    if (!order.quantity_base || !order.leverage || !order.margin_usd) {
+      throw new Error('开仓计划缺少数量、杠杆或保证金，无法记录成交')
+    }
+    return {
+      ...base,
+      kind: 'OPEN',
+      side,
+      quantity_base: order.quantity_base,
+      price: order.price,
+      leverage: order.leverage,
+      margin: order.margin_usd,
+    }
+  }
+  if (order.action === 'INCREASE_LONG' || order.action === 'INCREASE_SHORT') {
+    if (!order.quantity_base) throw new Error('加仓计划缺少数量')
+    return {
+      ...base,
+      kind: 'INCREASE',
+      side,
+      quantity_base: order.quantity_base,
+      price: order.price,
+      margin_delta: order.margin_usd ?? undefined,
+    }
+  }
+  if (order.action === 'REDUCE_LONG' || order.action === 'REDUCE_SHORT') {
+    if (!order.quantity_base) throw new Error('减仓计划缺少数量')
+    return {
+      ...base,
+      kind: 'REDUCE',
+      side,
+      quantity_base: order.quantity_base,
+      price: order.price,
+    }
+  }
+  if (order.action === 'CLOSE_LONG' || order.action === 'CLOSE_SHORT') {
+    return { ...base, kind: 'CLOSE', side, price: order.price }
+  }
+  if (order.action === 'ADJUST_MARGIN') {
+    if (!order.margin_usd) throw new Error('调整保证金计划缺少保证金')
+    return {
+      occurred_at: base.occurred_at,
+      note: base.note,
+      margin_mode: base.margin_mode,
+      fee: base.fee,
+      kind: 'ADJUST_MARGIN',
+      margin: order.margin_usd,
+    }
+  }
+  throw new Error(`暂不支持按计划记录合约动作：${order.action}`)
+}
+
+async function recordFill(order: TradeOrder, index: number): Promise<void> {
+  if (
+    !window.confirm(
+      `按计划记录成交？\n${plainAction(order)}\n\n只会更新本地持仓记录，不会向交易所下单。`,
+    )
+  ) {
+    return
+  }
+  recording.value = String(index)
+  recordMessage.value = null
+  recordError.value = null
+  try {
+    if (order.market_type === 'SPOT') {
+      await api.createSpotEvent(props.streamId, spotPayload(order))
+    } else {
+      await api.createDerivativeEvent(props.streamId, derivativePayload(order))
+    }
+    recordMessage.value = `已记录第 ${index + 1} 笔成交；持仓已更新。`
+    window.dispatchEvent(new CustomEvent('thesium:portfolio-changed'))
+  } catch (caught) {
+    recordError.value = caught instanceof Error ? caught.message : '记录成交失败'
+  } finally {
+    recording.value = null
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = null
@@ -149,6 +272,8 @@ onUnmounted(() => {
     <p v-if="loading && !bundle" class="muted">加载每日计划…</p>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="bundle && bundle.error" class="error">{{ bundle.error }}</p>
+    <p v-if="recordMessage" class="notice">{{ recordMessage }}</p>
+    <p v-if="recordError" class="error">{{ recordError }}</p>
     <p
       v-if="bundle && bundle.plan && bundle.status !== 'ACTIVE'"
       class="warning-inline"
@@ -246,8 +371,40 @@ onUnmounted(() => {
         </div>
 
         <p v-if="order.rationale" class="trade-rationale">{{ order.rationale }}</p>
+        <p v-if="order.quantity_contracts || order.contract_size" class="execution-meta">
+          执行参数：
+          <template v-if="order.instrument">{{ order.instrument }} · </template>
+          <template v-if="order.quantity_contracts">张数 {{ order.quantity_contracts }} · </template>
+          <template v-if="order.contract_size">合约面值 {{ order.contract_size }} · </template>
+          <template v-if="order.min_size">最小下单 {{ order.min_size }} · </template>
+          <template v-if="order.size_step">步长 {{ order.size_step }} · </template>
+          <template v-if="order.tick_size">tick {{ order.tick_size }} · </template>
+          <template v-if="order.time_in_force">TIF {{ order.time_in_force }} · </template>
+          <template v-if="order.reduce_only">reduce-only · </template>
+          <template v-if="order.margin_mode">{{ order.margin_mode }}</template>
+        </p>
+        <p
+          v-if="order.stop_loss?.price_risk_usd || order.stop_loss?.fees_usd"
+          class="execution-meta"
+        >
+          风险明细：价差 {{ fmtNumber(order.stop_loss?.price_risk_usd) }} + 手续费
+          {{ fmtNumber(order.stop_loss?.fees_usd) }} + 滑点
+          {{ fmtNumber(order.stop_loss?.slippage_usd) }} + 资金费
+          {{ fmtNumber(order.stop_loss?.funding_usd) }} = 总风险
+          {{ fmtNumber(order.stop_loss?.risk_amount_usd) }} USDT
+        </p>
         <div v-if="order.stop_loss?.warnings?.length" class="trade-warnings">
           <span v-for="warning in order.stop_loss.warnings" :key="warning">{{ warning }}</span>
+        </div>
+        <div class="form-actions">
+          <button
+            class="ghost-button small"
+            type="button"
+            :disabled="recording === String(index)"
+            @click="recordFill(order, index)"
+          >
+            {{ recording === String(index) ? '记录中…' : '按计划记录成交' }}
+          </button>
         </div>
       </div>
 

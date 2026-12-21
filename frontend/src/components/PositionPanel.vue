@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import {
   api,
@@ -249,8 +249,17 @@ watch([tab, hasDerivative], () => {
   }
 })
 
-onMounted(() => {
+function onPortfolioChanged(): void {
   void load()
+}
+
+onMounted(() => {
+  window.addEventListener('thesium:portfolio-changed', onPortfolioChanged)
+  void load()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('thesium:portfolio-changed', onPortfolioChanged)
 })
 </script>
 

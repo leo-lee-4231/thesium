@@ -236,3 +236,70 @@ def test_order_plan_uses_per_market_budgets_and_per_trade_cap() -> None:
     assert float(spot_order.stop_loss.risk_amount_usd or 0) <= 116
     assert perp_order.stop_loss is not None
     assert float(perp_order.stop_loss.risk_amount_usd or 0) <= 116
+
+
+def test_order_plan_computes_contracts_and_cost_breakdown() -> None:
+    order = TradeOrder(
+        market_type="PERP",
+        action="OPEN_SHORT",
+        order_type="LIMIT",
+        price="56000",
+        quantity_base="0.24",
+        leverage="3",
+        stop_loss={"price": "58300", "source": "DERIVED"},
+    )
+    specs = {
+        "SWAP": {
+            "instrument": "BTC-USDT-SWAP",
+            "contract_size": "0.01",
+            "min_size": "1",
+            "size_step": "1",
+            "tick_size": "0.1",
+        }
+    }
+    allocation = {
+        "remaining_capital_usd": "5800",
+        "perp_remaining_capital_usd": "5800",
+        "remaining_risk_budget_usd": "580",
+        "per_trade_risk_cap_usd": "580",
+    }
+    content = thesis().structured_content
+    apply_order_plan(
+        [order],
+        content,
+        allocation=allocation,
+        instrument_specs=specs,
+        funding_rate=0.0001,
+    )
+    assert order.instrument == "BTC-USDT-SWAP"
+    assert order.quantity_contracts == "24.00000000"
+    assert order.contract_size == "0.01000000"
+    assert order.tick_size == "0.10000000"
+    assert order.reduce_only is False
+    assert order.stop_loss is not None
+    assert order.stop_loss.price_risk_usd is not None
+    assert order.stop_loss.fees_usd is not None
+    assert order.stop_loss.slippage_usd is not None
+    assert order.stop_loss.funding_usd is not None
+    assert order.stop_loss.risk_amount_usd is not None
+    assert float(order.stop_loss.risk_amount_usd) > float(order.stop_loss.price_risk_usd)
+
+
+def test_max_position_pct_caps_split_targets() -> None:
+    content = {
+        "risk": {
+            "account_equity_usd": "5800",
+            "max_drawdown_pct": "10",
+            "max_position_pct": "50",
+        },
+        "position_intent": {
+            "spot_target_pct": "50",
+            "perp_target_margin_pct": "50",
+        },
+        "derivative_intent": {"max_leverage": "3"},
+    }
+    allocation = allocation_summary(SimpleNamespace(structured_content=content), spot(), None, None)
+    assert allocation["target_capital_usd"] == "2900"
+    assert allocation["spot_target_pct"] == "25.0"
+    assert allocation["perp_target_margin_pct"] == "25.0"
+    assert any("max_position_pct" in warning for warning in allocation["warnings"])

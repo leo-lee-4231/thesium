@@ -112,6 +112,26 @@ class MarketService:
         _cache_set(f"derivatives:{instrument.symbol}", overview)
         return overview
 
+    async def instrument_spec(self, symbol: str, market_type: str = "SPOT") -> dict[str, object]:
+        instrument = await self._instrument(symbol, market_type)
+        cache_key = f"spec:{instrument.symbol}"
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cast(dict[str, object], cached)
+        spec = await self._provider.get_instrument_spec(instrument.symbol)
+        payload = {
+            "instrument": spec.instrument,
+            "market_type": spec.market_type,
+            "contract_size": str(spec.contract_size),
+            "contract_value_currency": spec.contract_value_currency,
+            "min_size": str(spec.min_size) if spec.min_size is not None else None,
+            "size_step": str(spec.size_step) if spec.size_step is not None else None,
+            "tick_size": str(spec.tick_size) if spec.tick_size is not None else None,
+            "source": spec.source,
+        }
+        _cache_set(cache_key, payload)
+        return payload
+
     async def market_overview(
         self, symbol: str, market_type: str = "SPOT"
     ) -> dict[str, object]:

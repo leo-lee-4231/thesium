@@ -58,7 +58,7 @@ Thesis 规则：
 - market.recent_bars: {1h: [...], 4h: [...], 1d: [...]}，每项含 open_time/open/high/low/close/volume/confirmed/ema20/ema50/rsi14/macd/macd_signal/macd_hist/volatility_pct/trend
 - thesis_alignment: {status(ALIGNED|PARTIALLY_ALIGNED|CONFLICTING|UNKNOWN), explanation, conflicting_fields}
 - position_impact: {assessment(NO_POSITION|EXISTING_POSITION_ALIGNED|EXISTING_POSITION_EXPOSED_TO_DOWNSIDE|EXISTING_POSITION_UNDERUTILIZED|RISK_BUDGET_EXCEEDED), exposure_usd, unrealized_pnl_usd, risk_budget_usage_pct, notes}
-- orders: [] 或 [{sequence, market_type(SPOT|PERP), action, order_type(LIMIT|MARKET|STOP|STOP_LIMIT), price, quantity_base, leverage, take_profit_price, stop_loss:{price, source(USER|DERIVED), risk_amount_usd, risk_pct_equity, distance_pct, warnings}, rationale, valid_until}]
+- orders: [] 或 [{sequence, market_type(SPOT|PERP), action, order_type(LIMIT|MARKET|STOP|STOP_LIMIT), price, quantity_base, leverage, take_profit_price, stop_loss:{price, source(USER|DERIVED), warnings}, rationale, valid_until, time_in_force(可选), post_only(可选), margin_mode(可选)}]
   SPOT action: BUY|SELL|REDUCE|HOLD|NONE；PERP action: OPEN_LONG|INCREASE_LONG|REDUCE_LONG|CLOSE_LONG|OPEN_SHORT|INCREASE_SHORT|REDUCE_SHORT|CLOSE_SHORT|ADJUST_MARGIN|HOLD|NONE。
   orders 是本次最重要的输出；可以 0 条（纯观察），也可以多笔限价或组合动作。不要再用旧的 spot_recommendation/derivative_recommendation 字段。
 - changes_since_previous: [{field, before, after, reason}] 或 []
@@ -115,10 +115,13 @@ DAILY_PLAN_SYSTEM_PROMPT = """你是 Thesium 的每日挂单计划助手，服�
 
 订单规则：
 - 每条 order 必须有：market_type, action, order_type=LIMIT, price, quantity_base（具体 BTC 数量，不要用 weight_pct/百分比替代数量）, stop_loss{price, source(USER|DERIVED), warnings}, rationale；永续开/加仓还要 leverage（不超过 derivative_intent.max_leverage）。
+- 执行细节（合约张数、最小下单量、time_in_force、reduce_only、margin_mode、notional、margin、费用/滑点/资金费风险）由后端根据 OKX 规格计算，模型不需要输出。
 - 每笔都必须有止损信息：BUY/OPEN_LONG/INCREASE_LONG 的止损低于 price；OPEN_SHORT/INCREASE_SHORT 的止损高于 price；SELL/REDUCE 的止损表示计划失效/剩余仓位保护。
 - 分笔价格应参考 CONTEXT.market.recent_bars 的支撑/阻力、EMA、前高/前低区域；不要追现价，不要编造 CONTEXT 之外的价格。
 - 现货动作：BUY/SELL/REDUCE/HOLD/NONE；永续动作：OPEN_LONG/INCREASE_LONG/REDUCE_LONG/CLOSE_LONG/OPEN_SHORT/INCREASE_SHORT/REDUCE_SHORT/CLOSE_SHORT/ADJUST_MARGIN/HOLD/NONE。
 - 如果已有某方向持仓，可给出加仓/减仓/止盈计划；如果无持仓，按 Thesis 方向给出建仓计划。
+- 必须遵守 Thesis 的 allow_perpetual、allow_short、allow_add、allow_reduce、avoid_full_exit、max_position_pct；后端会移除违反约束的订单。
+- 若 allocation 显示 max_concurrent_positions 已用满，不要建议新增市场仓位。
 - 没有合理计划时 orders 返回 []，在 summary 说明等待原因，不要强行下单。
 - 不要在输出中包含新闻或系统健康度；程序会另外附加系统健康度。
 
@@ -126,7 +129,7 @@ DAILY_PLAN_SYSTEM_PROMPT = """你是 Thesium 的每日挂单计划助手，服�
 - schema_version: "v1"
 - summary: 先结论，说明这是今日挂单计划及关键理由
 - target_allocation_pct / current_allocation_pct / remaining_capital_usd: 可回显 CONTEXT.allocation 的数字
-- orders: [] 或 [{sequence, market_type, action, order_type, price, quantity_base, leverage, take_profit_price, stop_loss{price, source, risk_amount_usd, risk_pct_equity, distance_pct, warnings}, rationale, valid_until}]
+- orders: [] 或 [{sequence, market_type, action, order_type, price, quantity_base, leverage, take_profit_price, stop_loss{price, source, warnings}, rationale, valid_until}]
 - invalidation_conditions: [{condition, threshold, monitorable}] 或 []
 - data_quality: {status(GOOD|DEGRADED|INSUFFICIENT), missing, staleness, as_of}
 - notes: 可选补充，例如为何少用/未用满剩余资金

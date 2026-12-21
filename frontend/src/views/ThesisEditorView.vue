@@ -27,6 +27,7 @@ const riskForm = ref({
   max_risk_per_trade_pct: '',
   risk_budget_usd: '',
   max_concurrent_positions: '',
+  max_position_pct: '',
 })
 const positionForm = ref({
   preferred_position_pct: '',
@@ -212,6 +213,7 @@ function syncFormFromStructured(content: Record<string, unknown>): void {
     max_risk_per_trade_pct: textValue(risk.max_risk_per_trade_pct),
     risk_budget_usd: textValue(risk.risk_budget_usd),
     max_concurrent_positions: textValue(risk.max_concurrent_positions),
+    max_position_pct: textValue(risk.max_position_pct),
   }
   const position = (content.position_intent as Record<string, unknown> | undefined) ?? {}
   positionForm.value = {
@@ -717,6 +719,11 @@ onMounted(() => {
             <label class="form-field">
               <span>最多同时持有几笔</span>
               <input v-model="riskForm.max_concurrent_positions" type="text" inputmode="numeric" placeholder="例如 3" />
+            </label>
+            <label class="form-field">
+              <span>最大仓位比例（%）</span>
+              <input v-model="riskForm.max_position_pct" type="text" inputmode="decimal" placeholder="例如 70" />
+              <small>账户层面最多投入多少比例；与计划投入比例冲突时取较小值。</small>
             </label>
             <label class="form-field">
               <span>允许加仓</span>

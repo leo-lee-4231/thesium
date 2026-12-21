@@ -20,30 +20,30 @@ def long_input(**overrides: object) -> StopLossInput:
 
 def test_long_stop_derived_from_drawdown_and_positions() -> None:
     result = derive_stop_loss(long_input())
-    assert result["per_trade_risk_pct"] == "4.0000"
-    assert result["risk_amount_usd"] == "400.00"
-    assert result["derived_stop"] == "56000.00000000"
+    assert result["per_trade_risk_pct"] == "20.0000"
+    assert result["risk_amount_usd"] == "2000.00"
+    assert result["derived_stop"] == "40000.00000000"
     assert result["stop_source"] == "DERIVED"
     assert result["within_budget"] is True
 
 
 def test_short_stop_is_above_entry() -> None:
     result = derive_stop_loss(long_input(side="SHORT"))
-    assert result["derived_stop"] == "64000.00000000"
+    assert result["derived_stop"] == "80000.00000000"
     assert result["stop_source"] == "DERIVED"
 
 
 def test_explicit_stop_over_budget_warns() -> None:
-    result = derive_stop_loss(long_input(explicit_stop=Decimal("54000")))
-    assert result["effective_stop"] == "54000.00000000"
+    result = derive_stop_loss(long_input(explicit_stop=Decimal("30000")))
+    assert result["effective_stop"] == "30000.00000000"
     assert result["stop_source"] == "USER"
     assert result["within_budget"] is False
-    assert result["loss_at_stop_usd"] == "600.00"
+    assert result["loss_at_stop_usd"] == "3000.00"
 
 
 def test_wrong_side_explicit_stop_falls_back_to_derived() -> None:
     result = derive_stop_loss(long_input(explicit_stop=Decimal("62000")))
-    assert result["effective_stop"] == "56000.00000000"
+    assert result["effective_stop"] == "40000.00000000"
     assert result["stop_source"] == "DERIVED"
     assert any("方向不正确" in warning for warning in result["warnings"])
 
@@ -52,7 +52,7 @@ def test_short_stop_beyond_liquidation_warns() -> None:
     result = derive_stop_loss(
         long_input(side="SHORT", liquidation_price=Decimal("63000"))
     )
-    assert result["liquidation_buffer_pct"] == "-1.6667"
+    assert result["liquidation_buffer_pct"] == "-28.3333"
     assert any("清算价" in warning for warning in result["warnings"])
 
 

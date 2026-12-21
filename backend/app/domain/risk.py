@@ -39,7 +39,8 @@ def derive_stop_loss(params: StopLossInput) -> dict[str, object]:
     """Derive a per-trade stop from equity / max drawdown / position size.
 
     The max drawdown is a portfolio guardrail. A per-trade risk is either an
-    explicit override or max_drawdown / max_concurrent_positions. This is a
+    explicit override or, when none is set, the max drawdown percentage itself
+    (the user's default rule for the first/next position). This is a
     deterministic calculation; the LLM must not do this arithmetic itself.
     """
     side = params.side.upper()
@@ -63,11 +64,10 @@ def derive_stop_loss(params: StopLossInput) -> dict[str, object]:
         if per_trade_pct > params.max_drawdown_pct:
             warnings.append("单笔风险比例高于最大资金回撤率，单笔亏损就可能触达组合上限")
     else:
-        per_trade_pct = params.max_drawdown_pct / Decimal(params.max_concurrent_positions)
-        pct_source = "MAX_DRAWDOWN_DIVIDED_BY_POSITIONS"
+        per_trade_pct = params.max_drawdown_pct
+        pct_source = "MAX_DRAWDOWN_FALLBACK"
         assumptions.append(
-            f"未单独设置单笔风险，按最大回撤 {params.max_drawdown_pct}% / "
-            f"最多 {params.max_concurrent_positions} 笔并行推导"
+            f"未单独设置单笔风险，按最大回撤 {params.max_drawdown_pct}% 作为单笔风险上限"
         )
     if per_trade_pct <= 0:
         raise RiskError("INVALID_ARGUMENT", "derived per-trade risk must be > 0")

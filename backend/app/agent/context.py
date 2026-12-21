@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application.daily_plan_service import DailyPlanService
 from app.application.market_service import MarketService
 from app.application.portfolio_service import PortfolioService
 from app.application.thesis_service import ThesisService
@@ -43,11 +44,13 @@ class MonitorContext:
     quote: Any
     indicators: dict[str, dict[str, object]]
     recent_bars: dict[str, list[dict[str, object]]]
+    instrument_specs: dict[str, dict[str, object]]
     derivatives: Any | None
     spot_position: dict[str, Any]
     derivative_position: dict[str, Any] | None
     risk_plan: dict[str, object] | None
     allocation: dict[str, object]
+    daily_plan: dict[str, object] | None
     recent_decisions: list[dict[str, object]]
     context: dict[str, Any]
     digest: str
@@ -239,6 +242,7 @@ def allocation_summary(
     content = (thesis.structured_content or {}) if thesis else {}
     risk = content.get("risk") or {}
     intent = content.get("position_intent") or {}
+    derivative_intent = content.get("derivative_intent") or {}
     equity = _decimal(risk.get("account_equity_usd"))
     spot_target_pct = _decimal(intent.get("spot_target_pct"))
     perp_target_pct = _decimal(intent.get("perp_target_margin_pct"))
@@ -259,6 +263,21 @@ def allocation_summary(
         target_source = "default_100"
         warnings.append("position_intent target pct missing; assuming 100%")
 
+    max_position_pct = _decimal(risk.get("max_position_pct"))
+    if (
+        max_position_pct is not None
+        and max_position_pct >= 0
+        and target_pct > max_position_pct
+    ):
+        if split_targets and target_pct > 0:
+            scale = max_position_pct / target_pct
+            spot_target_pct = spot_target_pct * scale
+            perp_target_pct = perp_target_pct * scale
+        warnings.append(
+            f"target allocation capped at risk.max_position_pct={max_position_pct}%"
+        )
+        target_pct = max_position_pct
+
     spot_state = spot_position.get("state") or {}
     spot_metrics = spot_position.get("metrics") or {}
     spot_qty = _decimal(spot_state.get("quantity")) or Decimal("0")
@@ -270,6 +289,22 @@ def allocation_summary(
     perp_qty = _decimal(derivative_state.get("quantity_base")) or Decimal("0")
     perp_margin = _decimal(derivative_state.get("margin")) or Decimal("0")
     perp_notional = _decimal(derivative_metrics.get("notional")) or Decimal("0")
+    open_position_count = int(spot_qty > 0) + int(perp_qty > 0)
+    max_concurrent = _int(risk.get("max_concurrent_positions"), 0)
+    if max_concurrent > 0 and open_position_count > max_concurrent:
+        warnings.append(
+            f"open positions {open_position_count} exceed "
+            f"max_concurrent_positions={max_concurrent}"
+        )
+
+    min_liq_buffer = _decimal(derivative_intent.get("min_liquidation_buffer_pct"))
+    if min_liq_buffer is not None:
+        liq_price = derivative_state.get("liquidation_price")
+        if liq_price in (None, ""):
+            warnings.append(
+                "min_liquidation_buffer_pct is set but no liquidation_price is recorded; "
+                "cannot verify buffer for new positions"
+            )
 
     allocated = spot_value + perp_margin
     current_pct: Decimal | None = None
@@ -332,6 +367,15 @@ def allocation_summary(
     else:
         per_trade_risk_cap = account_risk_budget
         risk_rule = "fallback_max_drawdown"
+    if (
+        per_trade_risk_cap is not None
+        and account_risk_budget is not None
+        and per_trade_risk_cap > account_risk_budget
+    ):
+        warnings.append(
+            f"per-trade risk cap capped at account risk budget={account_risk_budget}"
+        )
+        per_trade_risk_cap = account_risk_budget
 
     return {
         "basis": "account_equity_usd",
@@ -369,6 +413,9 @@ def allocation_summary(
         if per_trade_risk_cap is not None
         else None,
         "risk_budget_rule": risk_rule,
+        "max_position_pct": str(max_position_pct) if max_position_pct is not None else None,
+        "max_concurrent_positions": max_concurrent if max_concurrent > 0 else None,
+        "open_position_count": open_position_count,
         "warnings": warnings,
     }
 
@@ -403,6 +450,15 @@ async def build_monitor_context(
         )
         recent_bars[timeframe.value] = recent_bar_payload(bars, indicators_for_bars, limit)
 
+    instrument_specs: dict[str, dict[str, object]] = {}
+    for market_type in ("SPOT", "SWAP"):
+        try:
+            instrument_specs[market_type] = await market.instrument_spec(
+                asset.symbol, market_type
+            )
+        except Exception:  # noqa: BLE001 - specs are best-effort execution metadata
+            continue
+
     derivatives = None
     try:
         derivatives = await market.derivatives(asset.symbol)
@@ -415,6 +471,18 @@ async def build_monitor_context(
     derivative_position = await portfolio.derivative(stream_id, perp_mark)
     plan = risk_plan(thesis, derivative_position)
     allocation = allocation_summary(thesis, spot_position, derivative_position, plan)
+    daily_plan_bundle = await DailyPlanService(session).latest(stream_id)
+    daily_plan = None
+    if daily_plan_bundle is not None and daily_plan_bundle.get("plan"):
+        daily_plan = {
+            "date": daily_plan_bundle.get("date"),
+            "status": daily_plan_bundle.get("status"),
+            "summary": (daily_plan_bundle["plan"] or {}).get("summary"),  # type: ignore[index]
+            "orders": (daily_plan_bundle["plan"] or {}).get("orders", []),  # type: ignore[index]
+            "invalidation_conditions": (
+                daily_plan_bundle["plan"] or {}
+            ).get("invalidation_conditions", []),  # type: ignore[index]
+        }
 
     recent = await session.execute(
         select(InvestmentDecision)
@@ -445,6 +513,7 @@ async def build_monitor_context(
             "quote": quote_dict(quote),
             "indicators": indicators,
             "recent_bars": recent_bars,
+            "instrument_specs": instrument_specs,
             "derivatives": derivatives_dict(derivatives) if derivatives else None,
         },
         "thesis": thesis_dict(thesis) if thesis is not None else None,
@@ -453,6 +522,7 @@ async def build_monitor_context(
         "derivative": derivative_position,
         "risk_plan": plan,
         "allocation": allocation,
+        "daily_plan": daily_plan,
         "recent_decisions": recent_decisions,
         "data_quality": {
             "quote_staleness": quote.staleness,
@@ -493,11 +563,13 @@ async def build_monitor_context(
         quote=quote,
         indicators=indicators,
         recent_bars=recent_bars,
+        instrument_specs=instrument_specs,
         derivatives=derivatives,
         spot_position=spot_position,
         derivative_position=derivative_position,
         risk_plan=plan,
         allocation=allocation,
+        daily_plan=daily_plan,
         recent_decisions=recent_decisions,
         context=context,
         digest=digest,

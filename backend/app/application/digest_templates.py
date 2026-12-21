@@ -303,6 +303,16 @@ def _order_lines(plan: dict[str, Any] | None) -> list[str]:
             )
         if order.get("take_profit_price") is not None:
             parts.append(f"目标 {_fmt(order.get('take_profit_price'))}")
+        if order.get("instrument"):
+            parts.append(f"合约/标的 {order.get('instrument')}")
+        if order.get("quantity_contracts") is not None:
+            parts.append(f"张数 {order.get('quantity_contracts')}")
+        if order.get("time_in_force"):
+            parts.append(f"TIF {order.get('time_in_force')}")
+        if order.get("reduce_only"):
+            parts.append("reduce-only")
+        if order.get("margin_mode"):
+            parts.append(str(order.get("margin_mode")))
         if order.get("valid_until"):
             parts.append(f"有效至 {order.get('valid_until')}")
         line = "- " + " · ".join(parts)

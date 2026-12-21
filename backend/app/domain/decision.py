@@ -109,9 +109,23 @@ class StopLossPlan(BaseModel):
     risk_amount_usd: str | None = None
     risk_pct_equity: str | None = None
     distance_pct: str | None = None
+    price_risk_usd: str | None = None
+    fees_usd: str | None = None
+    slippage_usd: str | None = None
+    funding_usd: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
-    @field_validator("price", "risk_amount_usd", "risk_pct_equity", "distance_pct", mode="before")
+    @field_validator(
+        "price",
+        "risk_amount_usd",
+        "risk_pct_equity",
+        "distance_pct",
+        "price_risk_usd",
+        "fees_usd",
+        "slippage_usd",
+        "funding_usd",
+        mode="before",
+    )
     @classmethod
     def normalize_numeric_strings(cls, value: object) -> object:
         return _numeric_string(value)
@@ -162,6 +176,16 @@ class TradeOrder(BaseModel):
     valid_until: str | None = None
     sequence: int | None = None
     size_change_pct: str | None = None
+    instrument: str | None = None
+    quantity_contracts: str | None = None
+    contract_size: str | None = None
+    min_size: str | None = None
+    size_step: str | None = None
+    tick_size: str | None = None
+    time_in_force: Literal["GTC", "GTD", "IOC", "FOK"] = "GTC"
+    reduce_only: bool = False
+    post_only: bool = False
+    margin_mode: Literal["ISOLATED", "CROSS"] | None = None
 
     @field_validator(
         "price",
@@ -171,13 +195,20 @@ class TradeOrder(BaseModel):
         "leverage",
         "take_profit_price",
         "size_change_pct",
+        "quantity_contracts",
+        "contract_size",
+        "min_size",
+        "size_step",
+        "tick_size",
         mode="before",
     )
     @classmethod
     def normalize_numeric_strings(cls, value: object) -> object:
         return _numeric_string(value)
 
-    @field_validator("action", "market_type", "order_type", mode="before")
+    @field_validator(
+        "action", "market_type", "order_type", "time_in_force", "margin_mode", mode="before"
+    )
     @classmethod
     def normalize_enum(cls, value: object) -> object:
         if not isinstance(value, str):
@@ -244,8 +275,18 @@ class DataQuality(BaseModel):
     model_config = ConfigDict(extra="ignore")
     status: DataQualityEnum = "GOOD"
     missing: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     staleness: str = "FRESH"
     as_of: str | None = None
+
+    @field_validator("warnings", mode="before")
+    @classmethod
+    def normalize_warnings(cls, value: object) -> object:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value]
+        return value
 
 
 class NotificationRecommendation(BaseModel):
