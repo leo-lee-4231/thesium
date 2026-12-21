@@ -58,9 +58,11 @@ async function runDigest(): Promise<void> {
   digestError.value = null
   try {
     const result = await api.runDigest(stream.value.id)
-    digestMessage.value = result.already_sent
-      ? `今天已经发送过（${result.local_date}），未重复发送。`
-      : `日报 ${result.status} · ${result.subject}`
+    digestMessage.value = result.regenerated
+      ? `已重新生成并发送今日计划（${result.local_date}）：${result.subject}`
+      : result.already_sent
+        ? `今天已经发送过（${result.local_date}），未重复发送。`
+        : `日报 ${result.status} · ${result.subject}`
     window.dispatchEvent(new CustomEvent('thesium:daily-plan-changed'))
     await load()
   } catch (caught) {
@@ -239,7 +241,7 @@ onMounted(() => {
               "
               @click="runDigest"
             >
-              {{ digestRunning ? '生成并发送中…' : '立即发送日报' }}
+              {{ digestRunning ? '生成并发送中…' : '重新生成并发送日报' }}
             </button>
           </div>
         </div>

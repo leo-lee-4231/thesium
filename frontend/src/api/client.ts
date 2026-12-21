@@ -819,6 +819,7 @@ export const api = {
       sent_at: string | null
       error: string | null
       already_sent: boolean
+      regenerated: boolean
     }>(`/api/v1/ops/digest/run${streamId ? `?stream_id=${streamId}` : ''}`, {
       method: 'POST',
     }),

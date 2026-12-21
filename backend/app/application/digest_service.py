@@ -52,7 +52,7 @@ class DigestService:
         return await self._session.scalar(select(NotificationPreference).limit(1))
 
     async def ensure_and_send(
-        self, *, stream_id: UUID, local_date: date
+        self, *, stream_id: UUID, local_date: date, force: bool = False
     ) -> DailyDigest:
         stream = await self._session.get(InvestmentStream, stream_id)
         if stream is None:
@@ -69,7 +69,7 @@ class DigestService:
                 DailyDigest.local_date == local_date,
             )
         )
-        if existing is not None:
+        if existing is not None and not force:
             if existing.status == "SENT":
                 return existing
             await self._send(existing)
@@ -108,19 +108,33 @@ class DigestService:
             ops=ops,
             scheduled_for=scheduled_for,
         )
-        digest = DailyDigest(
-            user_id=user.id,
-            stream_id=stream.id,
-            local_date=local_date,
-            status="PENDING",
-            subject=subject,
-            body_text=body_text,
-            body_html=body_html,
-            plan=plan,
-            agent_run_id=run_id,
-            attempts=0,
-        )
-        self._session.add(digest)
+        if existing is None:
+            digest = DailyDigest(
+                user_id=user.id,
+                stream_id=stream.id,
+                local_date=local_date,
+                status="PENDING",
+                subject=subject,
+                body_text=body_text,
+                body_html=body_html,
+                plan=plan,
+                agent_run_id=run_id,
+                attempts=0,
+            )
+            self._session.add(digest)
+        else:
+            # Manual force regenerate: keep one row per stream/day (unique key)
+            # but replace the plan and request a fresh send.
+            digest = existing
+            digest.status = "PENDING"
+            digest.subject = subject
+            digest.body_text = body_text
+            digest.body_html = body_html
+            digest.plan = plan
+            digest.agent_run_id = run_id
+            digest.error = None
+            digest.sent_at = None
+            digest.attempts = 0
         await self._session.commit()
         await self._session.refresh(digest)
         await self._send(digest)

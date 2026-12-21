@@ -29,6 +29,7 @@ async def ops_status(
 async def run_daily_digest(
     market: Annotated[MarketService, Depends(get_market_service)],
     stream_id: UUID | None = Query(default=None),
+    force: bool = Query(default=True),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, object]:
     stream = (
@@ -54,10 +55,13 @@ async def run_daily_digest(
             DailyDigest.local_date == local_date,
         )
     )
-    already_sent = existing is not None and existing.status == "SENT"
+    already_sent = (
+        existing is not None and existing.status == "SENT" and not force
+    )
+    regenerated = existing is not None and force
     try:
         digest = await DigestService(session, market).ensure_and_send(
-            stream_id=stream.id, local_date=local_date
+            stream_id=stream.id, local_date=local_date, force=force
         )
     except DigestError as exc:
         raise HTTPException(status_code=503, detail=f"DIGEST_FAILED: {exc}") from exc
@@ -69,4 +73,5 @@ async def run_daily_digest(
         "sent_at": digest.sent_at,
         "error": digest.error,
         "already_sent": already_sent,
+        "regenerated": regenerated,
     }
