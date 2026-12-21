@@ -541,9 +541,9 @@ onMounted(() => {
         <h3 class="thesis-section-title">资金与风险</h3>
         <div class="form-grid">
           <label class="form-field">
-            <span>可用本金（USDT）</span>
+            <span>可用本金 / 账户权益（USDT）</span>
             <input v-model="riskForm.account_equity_usd" type="text" inputmode="decimal" placeholder="例如 5800" />
-            <small>用于计算仓位比例和风险金额的账户权益。</small>
+            <small>用于计算仓位比例和风险金额。</small>
           </label>
           <label class="form-field">
             <span>最多能接受账户回撤（%）</span>
@@ -551,50 +551,9 @@ onMounted(() => {
             <small>账户从峰值最多回撤多少；不是“每笔都亏 10%”。</small>
           </label>
           <label class="form-field">
-            <span>单笔最多亏（%）</span>
-            <input v-model="riskForm.max_risk_per_trade_pct" type="text" inputmode="decimal" placeholder="可选，例如 2" />
-            <small>不填时，后端会按账户回撤和并发仓位推导。</small>
-          </label>
-          <label class="form-field">
-            <span>单笔风险预算（USDT）</span>
-            <input v-model="riskForm.risk_budget_usd" type="text" inputmode="decimal" placeholder="可选，例如 116" />
-          </label>
-          <label class="form-field">
-            <span>最多同时持有几笔</span>
-            <input v-model="riskForm.max_concurrent_positions" type="text" inputmode="numeric" placeholder="可选，例如 3" />
-          </label>
-        </div>
-
-        <h3 class="thesis-section-title">仓位意图</h3>
-        <div class="form-grid">
-          <label class="form-field">
             <span>计划投入本金比例（%）</span>
             <input v-model="positionForm.preferred_position_pct" type="text" inputmode="decimal" placeholder="例如 100" />
             <small>按账户权益计算；现货按市值、永续按保证金占用。</small>
-          </label>
-          <label class="form-field">
-            <span>允许加仓</span>
-            <select v-model="positionForm.allow_add">
-              <option value="">不设置</option>
-              <option value="true">允许</option>
-              <option value="false">不允许</option>
-            </select>
-          </label>
-          <label class="form-field">
-            <span>允许减仓</span>
-            <select v-model="positionForm.allow_reduce">
-              <option value="">不设置</option>
-              <option value="true">允许</option>
-              <option value="false">不允许</option>
-            </select>
-          </label>
-          <label class="form-field">
-            <span>尽量避免清仓</span>
-            <select v-model="positionForm.avoid_full_exit">
-              <option value="">不设置</option>
-              <option value="true">是</option>
-              <option value="false">否</option>
-            </select>
           </label>
         </div>
 
@@ -625,6 +584,49 @@ onMounted(() => {
             <input v-model="derivativeForm.max_margin_usd" type="text" inputmode="decimal" placeholder="例如 1000" />
           </label>
         </div>
+
+        <details class="advanced-details">
+          <summary>更多设置（可选）</summary>
+          <div class="form-grid">
+            <label class="form-field">
+              <span>单笔最多亏（%）</span>
+              <input v-model="riskForm.max_risk_per_trade_pct" type="text" inputmode="decimal" placeholder="例如 2" />
+              <small>不填时，后端会按账户回撤和并发仓位推导。</small>
+            </label>
+            <label class="form-field">
+              <span>单笔风险预算（USDT）</span>
+              <input v-model="riskForm.risk_budget_usd" type="text" inputmode="decimal" placeholder="例如 116" />
+            </label>
+            <label class="form-field">
+              <span>最多同时持有几笔</span>
+              <input v-model="riskForm.max_concurrent_positions" type="text" inputmode="numeric" placeholder="例如 3" />
+            </label>
+            <label class="form-field">
+              <span>允许加仓</span>
+              <select v-model="positionForm.allow_add">
+                <option value="">不设置</option>
+                <option value="true">允许</option>
+                <option value="false">不允许</option>
+              </select>
+            </label>
+            <label class="form-field">
+              <span>允许减仓</span>
+              <select v-model="positionForm.allow_reduce">
+                <option value="">不设置</option>
+                <option value="true">允许</option>
+                <option value="false">不允许</option>
+              </select>
+            </label>
+            <label class="form-field">
+              <span>尽量避免清仓</span>
+              <select v-model="positionForm.avoid_full_exit">
+                <option value="">不设置</option>
+                <option value="true">是</option>
+                <option value="false">否</option>
+              </select>
+            </label>
+          </div>
+        </details>
 
         <div v-if="understanding" class="ai-result">
           <strong>模型理解摘要</strong>
