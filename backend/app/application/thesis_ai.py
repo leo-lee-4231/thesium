@@ -30,6 +30,16 @@ constraints[], open_questions[], notes。
 scenario.direction 用 UP/DOWN/RANGE；scenario.time_horizon 用 SHORT_TERM/MEDIUM_TERM/LONG_TERM。
 金额/价格用字符串。
 
+普通人自然语言映射（只提取原话明确或同义的内容，不新增数字）：
+- “看多/看涨/做多” → market_outlook 的 BULLISH； “看空/看跌/做空” → BEARISH；“震荡/不确定” → RANGE/UNCERTAIN。
+- “目标价/看到/涨到/跌到” → scenarios[].target_price； “短期/几天/几周/几个月” → scenario.time_horizon。
+- “支撑/压力/阻力/关键位” → key_levels.support / resistance / watch。
+- “最多亏/能承受/回撤不超过” → risk.max_drawdown_pct（如果明确是单笔，才写 max_risk_per_trade_pct）。
+- “可用本金/我拿/我准备用” → risk.account_equity_usd；“最多用多少保证金” → derivative_intent.max_margin_usd。
+- “全量/几成仓位/先买多少” → position_intent.preferred_position_pct；“轻仓”等模糊词不要量化成具体数字，写进 open_questions 或 notes。
+- “杠杆最多几倍” → derivative_intent.max_leverage；“允许做空/不做空” → derivative_intent.allow_short；“不碰合约/只做现货” → derivative_intent.allow_perpetual=false。
+- “跌破 XX 就不买/失效” → scenarios[].invalidation 或 constraints，不要直接当成成交后止损价；只有用户明确说“止损/挂止损单”才写入 risk.stop_loss_price。
+
 澄清规则（只清理原文歧义，不做需求审查）：
 - 只列用户原话中真正影响理解的歧义：指代不明、同一术语多种含义、明显自相矛盾。最多 3 条；没有就返回 []。
 - 不要要求用户预测未来、补全未提供的参数，或把模糊表达变成精确数字。禁止问「短期具体到哪一天/多少周」「未来价格是多少」「仓位比例/杠杆/止损是多少」。

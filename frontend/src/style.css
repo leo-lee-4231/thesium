@@ -2723,3 +2723,28 @@ a {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.thesis-section-title {
+  margin: 18px 0 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.advanced-details {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(10, 14, 19, 0.25);
+}
+
+.advanced-details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.advanced-details[open] > summary {
+  margin-bottom: 10px;
+}

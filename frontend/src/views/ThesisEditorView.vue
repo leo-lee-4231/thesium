@@ -21,6 +21,25 @@ const versions = ref<ThesisVersion[]>([])
 const originalText = ref('')
 const finalText = ref('')
 const structuredText = ref('{}')
+const riskForm = ref({
+  account_equity_usd: '',
+  max_drawdown_pct: '',
+  max_risk_per_trade_pct: '',
+  risk_budget_usd: '',
+  max_concurrent_positions: '',
+})
+const positionForm = ref({
+  preferred_position_pct: '',
+  allow_add: '',
+  allow_reduce: '',
+  avoid_full_exit: '',
+})
+const derivativeForm = ref({
+  allow_perpetual: '',
+  allow_short: '',
+  max_leverage: '',
+  max_margin_usd: '',
+})
 const polishResult = ref<ThesisPolishResult | null>(null)
 const parseResult = ref<ThesisParseResult | null>(null)
 const diff = ref<ThesisDiffItem[]>([])
@@ -40,11 +59,197 @@ const pending = computed(
 const currentVersion = computed(() => pending.value ?? active.value)
 const llmMissing = computed(() => (error.value ?? '').includes('LLM_NOT_CONFIGURED'))
 
+const OUTLOOK_LABELS: Record<string, string> = {
+  BULLISH: '看多',
+  BEARISH: '看空',
+  NEUTRAL: '中性',
+  UNCERTAIN: '不确定',
+}
+
+const DIRECTION_LABELS: Record<string, string> = {
+  UP: '上涨',
+  DOWN: '下跌',
+  RANGE: '震荡',
+}
+
+const HORIZON_LABELS: Record<string, string> = {
+  SHORT_TERM: '短期',
+  MEDIUM_TERM: '中期',
+  LONG_TERM: '长期',
+  DAYS: '几天',
+  WEEKS: '几周',
+  MONTHS: '几个月',
+  YEARS: '几年',
+}
+
+function outlookLabel(value: unknown): string {
+  return OUTLOOK_LABELS[String(value ?? '')] ?? '未填写'
+}
+
+function directionLabel(value: unknown): string {
+  return DIRECTION_LABELS[String(value ?? '')] ?? '未填写'
+}
+
+function horizonLabel(value: unknown): string {
+  return HORIZON_LABELS[String(value ?? '')] ?? '未填写'
+}
+
+function scenarioLabel(scenario: Record<string, unknown>): string {
+  const parts = [directionLabel(scenario.direction)]
+  if (scenario.target_price) parts.push(`目标 ${scenario.target_price}`)
+  if (scenario.time_horizon) parts.push(horizonLabel(scenario.time_horizon))
+  if (Array.isArray(scenario.conditions) && scenario.conditions.length) {
+    parts.push(`条件：${scenario.conditions.join('；')}`)
+  }
+  return parts.join(' · ')
+}
+
+const understanding = computed(() => {
+  try {
+    const data = structuredObject()
+    const outlook = (data.market_outlook as Record<string, unknown> | undefined) ?? {}
+    const scenarios = Array.isArray(data.scenarios)
+      ? (data.scenarios as Record<string, unknown>[])
+      : []
+    const levels = (data.key_levels as Record<string, unknown> | undefined) ?? {}
+    const constraints = Array.isArray(data.constraints)
+      ? data.constraints.map((item) => String(item))
+      : []
+    return { outlook, scenarios, levels, constraints }
+  } catch {
+    return null
+  }
+})
+
+function textValue(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value)
+}
+
+function triValue(value: unknown): string {
+  if (value === true) return 'true'
+  if (value === false) return 'false'
+  return ''
+}
+
+function syncFormFromStructured(content: Record<string, unknown>): void {
+  const risk = (content.risk as Record<string, unknown> | undefined) ?? {}
+  riskForm.value = {
+    account_equity_usd: textValue(risk.account_equity_usd),
+    max_drawdown_pct: textValue(risk.max_drawdown_pct),
+    max_risk_per_trade_pct: textValue(risk.max_risk_per_trade_pct),
+    risk_budget_usd: textValue(risk.risk_budget_usd),
+    max_concurrent_positions: textValue(risk.max_concurrent_positions),
+  }
+  const position = (content.position_intent as Record<string, unknown> | undefined) ?? {}
+  positionForm.value = {
+    preferred_position_pct: textValue(position.preferred_position_pct),
+    allow_add: triValue(position.allow_add),
+    allow_reduce: triValue(position.allow_reduce),
+    avoid_full_exit: triValue(position.avoid_full_exit),
+  }
+  const derivative = (content.derivative_intent as Record<string, unknown> | undefined) ?? {}
+  derivativeForm.value = {
+    allow_perpetual: triValue(derivative.allow_perpetual),
+    allow_short: triValue(derivative.allow_short),
+    max_leverage: textValue(derivative.max_leverage),
+    max_margin_usd: textValue(derivative.max_margin_usd),
+  }
+}
+
+function structuredObject(): Record<string, unknown> {
+  const raw = structuredText.value.trim()
+  if (!raw) return {}
+  const parsed = JSON.parse(raw) as unknown
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('结构化内容必须是 JSON 对象')
+  }
+  return parsed as Record<string, unknown>
+}
+
+function setNumericFields(
+  section: Record<string, unknown>,
+  values: Record<string, string>,
+  onlyNonEmpty: boolean,
+): void {
+  for (const [key, raw] of Object.entries(values)) {
+    const value = raw.trim()
+    if (onlyNonEmpty && !value) continue
+    if (!value) {
+      delete section[key]
+    } else {
+      section[key] = value
+    }
+  }
+}
+
+function setBooleanFields(
+  section: Record<string, unknown>,
+  values: Record<string, string>,
+  onlyNonEmpty: boolean,
+): void {
+  for (const [key, raw] of Object.entries(values)) {
+    if (onlyNonEmpty && !raw) continue
+    if (!raw) {
+      delete section[key]
+    } else {
+      section[key] = raw === 'true'
+    }
+  }
+}
+
+function overlayForm(
+  base: Record<string, unknown>,
+  onlyNonEmpty = false,
+): Record<string, unknown> {
+  const next = { ...base }
+  const risk = { ...((next.risk as Record<string, unknown> | undefined) ?? {}) }
+  setNumericFields(risk, riskForm.value, onlyNonEmpty)
+  next.risk = risk
+  const position = { ...((next.position_intent as Record<string, unknown> | undefined) ?? {}) }
+  setNumericFields(
+    position,
+    { preferred_position_pct: positionForm.value.preferred_position_pct },
+    onlyNonEmpty,
+  )
+  setBooleanFields(
+    position,
+    {
+      allow_add: positionForm.value.allow_add,
+      allow_reduce: positionForm.value.allow_reduce,
+      avoid_full_exit: positionForm.value.avoid_full_exit,
+    },
+    onlyNonEmpty,
+  )
+  next.position_intent = position
+  const derivative = {
+    ...((next.derivative_intent as Record<string, unknown> | undefined) ?? {}),
+  }
+  setNumericFields(
+    derivative,
+    {
+      max_leverage: derivativeForm.value.max_leverage,
+      max_margin_usd: derivativeForm.value.max_margin_usd,
+    },
+    onlyNonEmpty,
+  )
+  setBooleanFields(
+    derivative,
+    {
+      allow_perpetual: derivativeForm.value.allow_perpetual,
+      allow_short: derivativeForm.value.allow_short,
+    },
+    onlyNonEmpty,
+  )
+  next.derivative_intent = derivative
+  return next
+}
+
 function applyVersion(version: ThesisVersion | null): void {
   if (!version) return
   originalText.value = version.original_text
   finalText.value = version.final_text ?? version.original_text
   structuredText.value = JSON.stringify(version.structured_content ?? {}, null, 2)
+  syncFormFromStructured(version.structured_content ?? {})
   diff.value = version.diff_from_previous ?? []
 }
 
@@ -119,8 +324,10 @@ async function runParse(): Promise<void> {
   try {
     const result = await api.parseThesis(stream.value.id, finalText.value || originalText.value)
     parseResult.value = result
-    structuredText.value = JSON.stringify(result.draft ?? {}, null, 2)
-    notice.value = 'AI 已生成结构化草案；请检查字段后保存。'
+    const draft = overlayForm((result.draft ?? {}) as Record<string, unknown>, true)
+    structuredText.value = JSON.stringify(draft, null, 2)
+    syncFormFromStructured(draft)
+    notice.value = 'AI 已整理你的想法；关键数字以表单为准，请检查后保存。'
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : 'AI 整理失败'
   } finally {
@@ -135,7 +342,7 @@ async function save(): Promise<void> {
   notice.value = null
   let structured: Record<string, unknown>
   try {
-    structured = structuredText.value.trim() ? JSON.parse(structuredText.value) : {}
+    structured = overlayForm(structuredObject())
   } catch {
     error.value = '结构化内容不是合法 JSON'
     saving.value = false
@@ -239,36 +446,36 @@ onMounted(() => {
     <section class="thesis-workflow">
       <article class="workflow-step">
         <span class="workflow-index">01</span>
-        <strong>写原文</strong>
-        <p>写下投资目标、方向、周期、目标价、风险与约束。原文是后续分析的原则来源，AI 不会覆盖。</p>
+        <strong>用大白话说想法</strong>
+        <p>写下看多还是看空、打算在什么价格买卖、目标收益、周期和约束；不需要懂专业术语。</p>
       </article>
       <article class="workflow-step">
         <span class="workflow-index">02</span>
-        <strong>AI 整理</strong>
-        <p>把原文整理成结构化字段；不新增你没说的内容。缺失或歧义会列成澄清问题。</p>
+        <strong>填写关键数字</strong>
+        <p>本金、最大回撤、计划仓位、杠杆上限等用表单填写。这些数字优先于 AI 从文字里猜到的数字。</p>
       </article>
       <article class="workflow-step">
         <span class="workflow-index">03</span>
-        <strong>你确认</strong>
-        <p>检查结构化字段与 diff；MATERIAL 变更必须确认，MINOR 文字补充直接生效。</p>
+        <strong>检查 AI 的理解</strong>
+        <p>让 AI 把普通语言整理成市场观点、情景和关键位；确认它没有曲解你的意思。</p>
       </article>
       <article class="workflow-step">
         <span class="workflow-index">04</span>
-        <strong>引擎执行</strong>
-        <p>后续 Agent 把结构化字段当硬约束、把确认正文当语境；每次分析固定这一版 Thesis。</p>
+        <strong>确认生效</strong>
+        <p>保存后生成版本与 diff；重要变更需要你确认，分析时以这一版为约束。</p>
       </article>
     </section>
     <p class="workflow-note">
-      结构化字段不是新策略，只是把原话变成可计算、可校验的约束。留空也能保存，但方向/风险/杠杆校验会变弱；
-      只改文字不改 JSON 可能被归为 MINOR，改观点时建议同步更新 JSON 或重新 AI 整理。
+      你只需要写“为什么买/卖”和填写“能承受多少风险”。AI 负责把自然语言变成结构化字段，
+      关键数字表单负责把普通人的说法转换成风险参数；两者冲突时以表单为准。
     </p>
 
     <div class="thesis-grid">
       <section class="thesis-column">
         <div class="thesis-head">
           <div>
-            <p class="eyebrow">Your words</p>
-            <h2>原话与确认正文</h2>
+            <p class="eyebrow">Your idea</p>
+            <h2>我的投资想法</h2>
           </div>
           <button class="ghost-button" type="button" :disabled="polishing" @click="runPolish">
             {{ polishing ? '润色中…' : 'AI 润色' }}
@@ -276,16 +483,32 @@ onMounted(() => {
         </div>
 
         <label class="form-field">
-          <span>原文（你的原始输入，不覆盖）</span>
-          <textarea v-model="originalText" rows="7" />
+          <span>用大白话写下你的想法</span>
+          <textarea
+            v-model="finalText"
+            rows="9"
+            placeholder="例如：我看空 BTC 短期，计划反弹到 56,000 附近再考虑做空，目标 50,000；最多能接受账户回撤 10%，最多用 3 倍杠杆，别追现价。"
+          />
+          <small>
+            看多/看空、目标价、周期、止损或失效条件、风险偏好都可以写在这里。右侧表单里的数字优先级更高。
+          </small>
         </label>
-        <label class="form-field">
-          <span>确认正文（可编辑，Agent 读取这一份）</span>
-          <textarea v-model="finalText" rows="7" />
-        </label>
-        <button class="ghost-button left" type="button" @click="finalText = originalText">
-          用原文同步确认正文
-        </button>
+
+        <details class="advanced-details">
+          <summary>原始记录（不会被 AI 自动覆盖）</summary>
+          <label class="form-field">
+            <span>原文</span>
+            <textarea v-model="originalText" rows="6" />
+          </label>
+          <div class="form-actions">
+            <button class="ghost-button" type="button" @click="finalText = originalText">
+              用原文同步到我的想法
+            </button>
+            <button class="ghost-button" type="button" @click="originalText = finalText">
+              用当前想法更新原文
+            </button>
+          </div>
+        </details>
 
         <div v-if="polishResult" class="ai-result">
           <header>
@@ -303,28 +526,138 @@ onMounted(() => {
       <section class="thesis-column">
         <div class="thesis-head">
           <div>
-            <p class="eyebrow">Structured view</p>
-            <h2>结构化字段</h2>
+            <p class="eyebrow">Key numbers</p>
+            <h2>关键数字</h2>
           </div>
           <button class="ghost-button" type="button" :disabled="parsing" @click="runParse">
-            {{ parsing ? '整理中…' : 'AI 帮我整理' }}
+            {{ parsing ? '整理中…' : 'AI 整理想法' }}
           </button>
         </div>
 
         <p class="muted source-note">
-          AI 整理读取「确认正文」；确认正文为空时才用原文。只改了原文时，请先点左侧「用原文同步确认正文」。
+          这些数字会作为硬约束；AI 整理只负责理解自然语言，不会覆盖你在这里填写的数字。
         </p>
 
-        <label class="form-field">
-          <span>JSON（可手改；AI 整理会回填；留空也可保存）</span>
-          <textarea v-model="structuredText" rows="18" spellcheck="false" />
-        </label>
+        <h3 class="thesis-section-title">资金与风险</h3>
+        <div class="form-grid">
+          <label class="form-field">
+            <span>可用本金（USDT）</span>
+            <input v-model="riskForm.account_equity_usd" type="text" inputmode="decimal" placeholder="例如 5800" />
+            <small>用于计算仓位比例和风险金额的账户权益。</small>
+          </label>
+          <label class="form-field">
+            <span>最多能接受账户回撤（%）</span>
+            <input v-model="riskForm.max_drawdown_pct" type="text" inputmode="decimal" placeholder="例如 10" />
+            <small>账户从峰值最多回撤多少；不是“每笔都亏 10%”。</small>
+          </label>
+          <label class="form-field">
+            <span>单笔最多亏（%）</span>
+            <input v-model="riskForm.max_risk_per_trade_pct" type="text" inputmode="decimal" placeholder="可选，例如 2" />
+            <small>不填时，后端会按账户回撤和并发仓位推导。</small>
+          </label>
+          <label class="form-field">
+            <span>单笔风险预算（USDT）</span>
+            <input v-model="riskForm.risk_budget_usd" type="text" inputmode="decimal" placeholder="可选，例如 116" />
+          </label>
+          <label class="form-field">
+            <span>最多同时持有几笔</span>
+            <input v-model="riskForm.max_concurrent_positions" type="text" inputmode="numeric" placeholder="可选，例如 3" />
+          </label>
+        </div>
+
+        <h3 class="thesis-section-title">仓位意图</h3>
+        <div class="form-grid">
+          <label class="form-field">
+            <span>计划投入本金比例（%）</span>
+            <input v-model="positionForm.preferred_position_pct" type="text" inputmode="decimal" placeholder="例如 100" />
+            <small>按账户权益计算；现货按市值、永续按保证金占用。</small>
+          </label>
+          <label class="form-field">
+            <span>允许加仓</span>
+            <select v-model="positionForm.allow_add">
+              <option value="">不设置</option>
+              <option value="true">允许</option>
+              <option value="false">不允许</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>允许减仓</span>
+            <select v-model="positionForm.allow_reduce">
+              <option value="">不设置</option>
+              <option value="true">允许</option>
+              <option value="false">不允许</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>尽量避免清仓</span>
+            <select v-model="positionForm.avoid_full_exit">
+              <option value="">不设置</option>
+              <option value="true">是</option>
+              <option value="false">否</option>
+            </select>
+          </label>
+        </div>
+
+        <h3 class="thesis-section-title">永续合约</h3>
+        <div class="form-grid">
+          <label class="form-field">
+            <span>允许永续合约</span>
+            <select v-model="derivativeForm.allow_perpetual">
+              <option value="">不设置</option>
+              <option value="true">允许</option>
+              <option value="false">不允许</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>允许做空</span>
+            <select v-model="derivativeForm.allow_short">
+              <option value="">不设置</option>
+              <option value="true">允许</option>
+              <option value="false">不允许</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>杠杆上限（x）</span>
+            <input v-model="derivativeForm.max_leverage" type="text" inputmode="decimal" placeholder="例如 3" />
+          </label>
+          <label class="form-field">
+            <span>永续最多占用保证金（USDT）</span>
+            <input v-model="derivativeForm.max_margin_usd" type="text" inputmode="decimal" placeholder="例如 1000" />
+          </label>
+        </div>
+
+        <div v-if="understanding" class="ai-result">
+          <strong>模型理解摘要</strong>
+          <p class="muted">
+            市场观点：短期 {{ outlookLabel(understanding.outlook.short_term) }} ·
+            中期 {{ outlookLabel(understanding.outlook.medium_term) }} ·
+            长期 {{ outlookLabel(understanding.outlook.long_term) }}
+          </p>
+          <ul v-if="understanding.scenarios.length" class="warning-list">
+            <li v-for="(scenario, index) in understanding.scenarios" :key="index">
+              {{ scenarioLabel(scenario) }}
+            </li>
+          </ul>
+          <p
+            v-if="
+              Array.isArray(understanding.levels.support) ||
+              Array.isArray(understanding.levels.resistance)
+            "
+            class="muted"
+          >
+            关键位：支撑 {{ (understanding.levels.support as string[] | undefined)?.join(' / ') || '—' }}
+            · 阻力 {{ (understanding.levels.resistance as string[] | undefined)?.join(' / ') || '—' }}
+          </p>
+          <p v-if="understanding.constraints.length" class="muted">
+            约束：{{ understanding.constraints.join('；') }}
+          </p>
+        </div>
 
         <div v-if="parseResult" class="ai-result">
           <strong>整理结果</strong>
           <p class="muted">
             AI 只标出你原话里真正影响理解的歧义。它不会要求你预测未来或补全未提供的参数；
-            这些只是建议，不阻塞保存，也不会自动改你的原文或 JSON。实际分析时再边走边确认。
+            这些只是建议，不阻塞保存。关键数字请在右侧表单确认。
           </p>
           <p v-if="parseResult.clarifying_questions.length" class="muted">
             原文歧义（可选，最多 3 条）：
@@ -333,9 +666,19 @@ onMounted(() => {
             <li v-for="question in parseResult.clarifying_questions" :key="question">{{ question }}</li>
           </ul>
           <ul v-if="parseResult.unparsed.length" class="warning-list">
-            <li v-for="item in parseResult.unparsed" :key="item.text">未整理：{{ item.text }}（{{ item.reason }}）</li>
+            <li v-for="item in parseResult.unparsed" :key="item.text">
+              未整理：{{ item.text }}（{{ item.reason }}）
+            </li>
           </ul>
         </div>
+
+        <details class="advanced-details">
+          <summary>高级：查看/编辑结构化 JSON</summary>
+          <label class="form-field">
+            <span>JSON（保存时仍以表单数字为准）</span>
+            <textarea v-model="structuredText" rows="14" spellcheck="false" />
+          </label>
+        </details>
       </section>
     </div>
 
