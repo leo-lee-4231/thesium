@@ -321,18 +321,7 @@ onUnmounted(() => {
           <span>永续保证金剩余</span>
           <strong>{{ fmtNumber(allocation.perp_remaining_capital_usd) }} USDT</strong>
         </div>
-        <div>
-          <span>剩余风险预算</span>
-          <strong>{{ fmtNumber(allocation.remaining_risk_budget_usd) }} USDT</strong>
-        </div>
-        <div>
-          <span>单笔风险上限</span>
-          <strong>{{ fmtNumber(allocation.per_trade_risk_cap_usd) }} USDT</strong>
-        </div>
       </div>
-      <p v-if="allocation?.risk_budget_rule" class="muted">
-        风险规则：{{ allocation.risk_budget_rule }}
-      </p>
 
       <h3 class="thesis-section-title">挂单明细</h3>
       <p v-if="!orders.length" class="muted">今日没有建议挂单。</p>

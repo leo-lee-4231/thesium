@@ -23,9 +23,6 @@ const finalText = ref('')
 const structuredText = ref('{}')
 const riskForm = ref({
   account_equity_usd: '',
-  max_drawdown_pct: '',
-  max_risk_per_trade_pct: '',
-  risk_budget_usd: '',
   max_concurrent_positions: '',
   max_position_pct: '',
 })
@@ -138,7 +135,6 @@ function fmtAmount(value: number | null): string {
 
 const riskPreview = computed(() => {
   const equity = num(riskForm.value.account_equity_usd)
-  const drawdown = num(riskForm.value.max_drawdown_pct)
   const spotPct = num(positionForm.value.spot_target_pct)
   const perpPct = num(positionForm.value.perp_target_margin_pct)
   const legacyPct = num(positionForm.value.preferred_position_pct)
@@ -146,23 +142,12 @@ const riskPreview = computed(() => {
   const totalPct = split ? (spotPct ?? 0) + (perpPct ?? 0) : legacyPct
   const leverage = num(derivativeForm.value.max_leverage)
   const maxMargin = num(derivativeForm.value.max_margin_usd)
-  const riskPct = num(riskForm.value.max_risk_per_trade_pct)
-  const riskBudget = num(riskForm.value.risk_budget_usd)
-  const maxLoss = equity !== null && drawdown !== null ? (equity * drawdown) / 100 : null
   const spotCapital = equity !== null && split && spotPct !== null ? (equity * spotPct) / 100 : null
   const perpCapital = equity !== null && split && perpPct !== null ? (equity * perpPct) / 100 : null
   const perpMarginCap =
     perpCapital !== null && maxMargin !== null ? Math.min(perpCapital, maxMargin) : perpCapital
   const perpNotional =
     perpMarginCap !== null && leverage !== null && leverage > 0 ? perpMarginCap * leverage : null
-  const perTradeCap =
-    riskBudget ?? (equity !== null && riskPct !== null ? (equity * riskPct) / 100 : maxLoss)
-  const riskRule =
-    riskBudget !== null
-      ? '显式单笔风险预算（risk_budget_usd）'
-      : riskPct !== null
-        ? '单笔风险比例（max_risk_per_trade_pct）'
-        : '未设置单笔风险，按账户最大回撤兜底'
   const warnings: string[] = []
   if (equity === null) warnings.push('请填写可用本金 / 账户权益。')
   if (totalPct !== null && totalPct > 100) warnings.push('计划投入超过 100% 本金，需要确认是否合理。')
@@ -172,15 +157,11 @@ const riskPreview = computed(() => {
   if (perpNotional !== null && equity !== null && perpNotional > equity * 2) {
     warnings.push('永续名义敞口超过本金 2 倍，注意强平和回撤风险。')
   }
-  if (riskBudget === null && riskPct === null && maxLoss !== null) {
-    warnings.push('未单独设置单笔风险；当前会按账户最大回撤作为风险上限兜底，可能偏激进。')
-  }
   if (!split && legacyPct !== null) {
     warnings.push('当前使用旧版总仓位比例，未区分现货/永续；建议填写上面的现货/永续计划比例。')
   }
   return {
     equity,
-    maxLoss,
     split,
     spotPct,
     perpPct,
@@ -189,8 +170,6 @@ const riskPreview = computed(() => {
     perpMarginCap,
     perpNotional,
     totalPct,
-    perTradeCap,
-    riskRule,
     warnings,
   }
 })
@@ -209,9 +188,6 @@ function syncFormFromStructured(content: Record<string, unknown>): void {
   const risk = (content.risk as Record<string, unknown> | undefined) ?? {}
   riskForm.value = {
     account_equity_usd: textValue(risk.account_equity_usd),
-    max_drawdown_pct: textValue(risk.max_drawdown_pct),
-    max_risk_per_trade_pct: textValue(risk.max_risk_per_trade_pct),
-    risk_budget_usd: textValue(risk.risk_budget_usd),
     max_concurrent_positions: textValue(risk.max_concurrent_positions),
     max_position_pct: textValue(risk.max_position_pct),
   }
@@ -657,11 +633,6 @@ onMounted(() => {
             <small>用于计算仓位比例和风险金额。</small>
           </label>
           <label class="form-field">
-            <span>最多能接受账户回撤（%）</span>
-            <input v-model="riskForm.max_drawdown_pct" type="text" inputmode="decimal" placeholder="例如 10" />
-            <small>账户从峰值最多回撤多少；不是“每笔都亏 10%”。</small>
-          </label>
-          <label class="form-field">
             <span>现货计划投入比例（%）</span>
             <input v-model="positionForm.spot_target_pct" type="text" inputmode="decimal" placeholder="例如 50 或留空" />
             <small>现货买入金额占可用本金的比例。</small>
@@ -708,15 +679,6 @@ onMounted(() => {
           <summary>更多设置（可选）</summary>
           <div class="form-grid">
             <label class="form-field">
-              <span>单笔最多亏（%）</span>
-              <input v-model="riskForm.max_risk_per_trade_pct" type="text" inputmode="decimal" placeholder="例如 2" />
-              <small>不填时，后端会按账户回撤和并发仓位推导。</small>
-            </label>
-            <label class="form-field">
-              <span>单笔风险预算（USDT）</span>
-              <input v-model="riskForm.risk_budget_usd" type="text" inputmode="decimal" placeholder="例如 116" />
-            </label>
-            <label class="form-field">
               <span>最多同时持有几笔</span>
               <input v-model="riskForm.max_concurrent_positions" type="text" inputmode="numeric" placeholder="例如 3" />
             </label>
@@ -753,13 +715,9 @@ onMounted(() => {
         </details>
 
         <div class="ai-result">
-          <strong>风险预览（按当前表单）</strong>
+          <strong>资金预览（按当前表单）</strong>
           <div class="risk-preview-grid">
             <div><span>可用本金</span><strong>{{ fmtAmount(riskPreview.equity) }} USDT</strong></div>
-            <div>
-              <span>账户最大回撤</span>
-              <strong>{{ riskPreview.maxLoss === null ? '—' : `${fmtAmount(riskPreview.maxLoss)} USDT` }}</strong>
-            </div>
             <div>
               <span>计划投入</span>
               <strong v-if="riskPreview.split">
@@ -778,13 +736,8 @@ onMounted(() => {
               <span>永续名义敞口上限</span>
               <strong>{{ fmtAmount(riskPreview.perpNotional) }} USDT</strong>
             </div>
-            <div>
-              <span>单笔风险上限</span>
-              <strong>{{ fmtAmount(riskPreview.perTradeCap) }} USDT</strong>
-            </div>
           </div>
-          <p class="muted">风险规则：{{ riskPreview.riskRule }}。实际止损金额会在生成挂单计划时按入场价与止损价计算。</p>
-          <p class="muted">账户最大回撤是账户层面的上限；单笔风险是每一笔交易在止损时允许亏损的上限，两者不是同一个概念。</p>
+          <p class="muted">最大回撤和单笔风险设置不会阻止买卖建议；真正的止损建议会在小时分析或每日挂单计划中给出。</p>
           <ul v-if="riskPreview.warnings.length" class="warning-list">
             <li v-for="warning in riskPreview.warnings" :key="warning">{{ warning }}</li>
           </ul>

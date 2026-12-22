@@ -51,7 +51,7 @@ def test_allocation_no_position_allows_both_markets() -> None:
     assert allocation["current_allocation_pct"] == "0.00"
     assert allocation["remaining_capital_usd"] == "5800"
     assert allocation["allowed_market_types"] == ["SPOT", "PERP"]
-    assert allocation["remaining_risk_budget_usd"] == "580"
+    assert "remaining_risk_budget_usd" not in allocation
 
 
 def test_allocation_with_spot_position_only_allows_spot() -> None:
@@ -193,15 +193,15 @@ def test_split_targets_report_separate_budgets() -> None:
     assert allocation["remaining_capital_usd"] == "5800"
 
 
-def test_allocation_reports_risk_rule_and_per_trade_cap() -> None:
+def test_allocation_ignores_max_drawdown_for_order_gating() -> None:
     content = thesis().structured_content
     content["risk"]["max_risk_per_trade_pct"] = "2"
     allocation = allocation_summary(SimpleNamespace(structured_content=content), spot(), None, None)
-    assert allocation["risk_budget_rule"] == "explicit_trade_pct"
-    assert allocation["per_trade_risk_cap_usd"] == "116"
+    assert "risk_budget_rule" not in allocation
+    assert "per_trade_risk_cap_usd" not in allocation
 
 
-def test_order_plan_uses_per_market_budgets_and_per_trade_cap() -> None:
+def test_order_plan_respects_capital_but_not_risk_cap() -> None:
     spot_order = TradeOrder(
         market_type="SPOT",
         action="BUY",
@@ -233,9 +233,8 @@ def test_order_plan_uses_per_market_budgets_and_per_trade_cap() -> None:
     assert spot_order.notional_usd == "1000.00"
     assert float(perp_order.margin_usd or 0) <= 1000
     assert spot_order.stop_loss is not None
-    assert float(spot_order.stop_loss.risk_amount_usd or 0) <= 116
     assert perp_order.stop_loss is not None
-    assert float(perp_order.stop_loss.risk_amount_usd or 0) <= 116
+    assert float(perp_order.stop_loss.risk_amount_usd or 0) > 116
 
 
 def test_order_plan_computes_contracts_and_cost_breakdown() -> None:

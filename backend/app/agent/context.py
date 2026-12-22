@@ -151,12 +151,21 @@ def derivatives_dict(overview: Any) -> dict[str, object]:
 
 
 def thesis_dict(thesis: InvestmentThesis) -> dict[str, object]:
+    content = dict(thesis.structured_content or {})
+    risk = dict(content.get("risk") or {})
+    # These optional bookkeeping fields are not trading constraints anymore.
+    for key in ("max_drawdown_pct", "max_risk_per_trade_pct", "risk_budget_usd"):
+        risk.pop(key, None)
+    if risk:
+        content["risk"] = risk
+    else:
+        content.pop("risk", None)
     return {
         "id": str(thesis.id),
         "version": thesis.version,
         "original_text": thesis.original_text,
         "final_text": thesis.final_text or thesis.original_text,
-        "structured_content": thesis.structured_content,
+        "structured_content": content,
         "effective_from": thesis.effective_from.isoformat(),
     }
 
@@ -350,33 +359,6 @@ def allocation_summary(
         if not allowed:
             allowed = ["SPOT", "PERP"]
 
-    remaining_risk = _remaining_risk_budget(thesis, derivative_position, risk_plan_value)
-    risk_budget_usd = _decimal(risk.get("risk_budget_usd"))
-    per_trade_pct = _decimal(risk.get("max_risk_per_trade_pct"))
-    account_risk_budget = (
-        equity * (_decimal(risk.get("max_drawdown_pct")) or Decimal("0")) / Decimal("100")
-        if equity is not None and _decimal(risk.get("max_drawdown_pct")) is not None
-        else None
-    )
-    if risk_budget_usd is not None:
-        per_trade_risk_cap = risk_budget_usd
-        risk_rule = "explicit_risk_budget"
-    elif per_trade_pct is not None and equity is not None:
-        per_trade_risk_cap = equity * per_trade_pct / Decimal("100")
-        risk_rule = "explicit_trade_pct"
-    else:
-        per_trade_risk_cap = account_risk_budget
-        risk_rule = "fallback_max_drawdown"
-    if (
-        per_trade_risk_cap is not None
-        and account_risk_budget is not None
-        and per_trade_risk_cap > account_risk_budget
-    ):
-        warnings.append(
-            f"per-trade risk cap capped at account risk budget={account_risk_budget}"
-        )
-        per_trade_risk_cap = account_risk_budget
-
     return {
         "basis": "account_equity_usd",
         "account_equity_usd": str(equity) if equity is not None else None,
@@ -405,14 +387,6 @@ def allocation_summary(
         "allowed_market_types": allowed,
         "has_spot_position": spot_qty > 0,
         "has_perp_position": perp_qty > 0,
-        "remaining_risk_budget_usd": str(remaining_risk) if remaining_risk is not None else None,
-        "account_risk_budget_usd": str(account_risk_budget)
-        if account_risk_budget is not None
-        else None,
-        "per_trade_risk_cap_usd": str(per_trade_risk_cap)
-        if per_trade_risk_cap is not None
-        else None,
-        "risk_budget_rule": risk_rule,
         "max_position_pct": str(max_position_pct) if max_position_pct is not None else None,
         "max_concurrent_positions": max_concurrent if max_concurrent > 0 else None,
         "open_position_count": open_position_count,
@@ -469,7 +443,7 @@ async def build_monitor_context(
     portfolio = PortfolioService(session)
     spot_position = await portfolio.spot(stream_id, quote.price)
     derivative_position = await portfolio.derivative(stream_id, perp_mark)
-    plan = risk_plan(thesis, derivative_position)
+    plan = None
     allocation = allocation_summary(thesis, spot_position, derivative_position, plan)
     daily_plan_bundle = await DailyPlanService(session).latest(stream_id)
     daily_plan = None

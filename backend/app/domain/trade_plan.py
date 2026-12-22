@@ -295,13 +295,9 @@ def apply_order_plan(
         )
 
     remaining_capital = None
-    remaining_risk = None
     remaining_by_market: dict[str, Decimal] = {}
-    per_trade_cap = None
     if allocation:
         remaining_capital = _decimal(allocation.get("remaining_capital_usd"))
-        remaining_risk = _decimal(allocation.get("remaining_risk_budget_usd"))
-        per_trade_cap = _decimal(allocation.get("per_trade_risk_cap_usd"))
         for market, key in (
             ("SPOT", "spot_remaining_capital_usd"),
             ("PERP", "perp_remaining_capital_usd"),
@@ -309,8 +305,6 @@ def apply_order_plan(
             value = _decimal(allocation.get(key))
             if value is not None:
                 remaining_by_market[market] = value
-    if remaining_risk is None and equity is not None:
-        remaining_risk = _remaining_risk(derivative_position, None, thesis_content)
 
     warnings: list[str] = []
     for order in orders:
@@ -370,11 +364,8 @@ def apply_order_plan(
         distance = abs(price - stop) if stop is not None and stop > 0 else None
 
         if quantity is None:
-            if action in _RISK_ACTIONS and distance and distance > 0 and remaining_risk:
-                quantity = remaining_risk / distance
-            else:
-                warnings.append(f"order missing quantity_base: action={action}")
-                continue
+            warnings.append(f"order missing quantity_base: action={action}")
+            continue
         if quantity <= 0:
             warnings.append(f"order quantity must be > 0: action={action}")
             continue
@@ -444,32 +435,6 @@ def apply_order_plan(
         price_risk, fees, slippage, funding, total_risk = _risk_components(
             quantity, price, stop, notional, is_perp, funding_rate
         )
-        risk_cap = remaining_risk
-        if per_trade_cap is not None and risk_cap is not None:
-            risk_cap = min(risk_cap, per_trade_cap)
-        elif per_trade_cap is not None:
-            risk_cap = per_trade_cap
-        if (
-            action in _RISK_ACTIONS
-            and total_risk is not None
-            and risk_cap is not None
-        ):
-            if risk_cap <= 0:
-                warnings.append(f"no remaining risk budget for action={action}")
-                continue
-            if total_risk > risk_cap:
-                quantity *= risk_cap / total_risk
-                quantity, contracts, notional, margin = _recalc_order(
-                    quantity, spec, is_perp, price, leverage
-                )
-                cost = notional if order.market_type == "SPOT" else margin
-                price_risk, fees, slippage, funding, total_risk = _risk_components(
-                    quantity, price, stop, notional, is_perp, funding_rate
-                )
-                warnings.append(
-                    f"order quantity scaled to remaining risk budget: action={action}"
-                )
-
         if quantity <= 0:
             warnings.append(f"order quantity below exchange minimum after sizing: {action}")
             continue
@@ -481,12 +446,6 @@ def apply_order_plan(
                 )
             if remaining_capital is not None:
                 remaining_capital = max(Decimal("0"), remaining_capital - cost)
-        if (
-            action in _RISK_ACTIONS
-            and total_risk is not None
-            and remaining_risk is not None
-        ):
-            remaining_risk = max(Decimal("0"), remaining_risk - total_risk)
 
         order.quantity_base = _fmt(quantity, _QTY_QUANT)
         order.quantity_contracts = (

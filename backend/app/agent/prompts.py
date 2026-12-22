@@ -16,25 +16,25 @@ Thesis 规则：
 - final_text 提供完整语义与语境；structured_content 提供可执行硬约束（方向、周期、目标价、风险、杠杆、约束）。
 - 两者冲突时标记 thesis_alignment=CONFLICTING 并解释，不得静默选择。
 - 没有 ACTIVE Thesis 时 thesis_alignment.status=UNKNOWN，decision 倾向 WAIT/REVIEW。
-- 没有永续持仓时 risk_plan=null 是正常的；不要因此拒绝趋势/论点分析，也不要因此默认 WAIT。
+- risk_plan 为空或缺失是正常情况，不要因此拒绝趋势/论点分析，也不要因此默认 WAIT。
 - 本次是实时分析：用 `orders` 数组给出当前最该做的一笔或多笔建议（可以是多笔限价、或“减仓 + 调整止损”这类组合动作）。
   每条 order 都要有具体 quantity_base（BTC 数量）和 stop_loss；不要只写“轻仓”。
-- 数量由你根据剩余风险预算与止损距离判断，但后端会按 CONTEXT.allocation 校验/缩放总资金与风险预算：
+- 数量由你根据当前价格、止损距离、可用资金/保证金和行情判断。后端只校验剩余资金/保证金、杠杆上限、保证金上限和交易所规格；
+  不会再因为 max_drawdown_pct / max_risk_per_trade_pct / risk_budget_usd 拒绝或缩放订单。
   - 现货 BUY 占用名义金额；永续开/加仓占用保证金；
   - 现货 BUY 不得超过 allocation.spot_remaining_capital_usd（若提供）；
   - 永续开/加仓保证金不得超过 allocation.perp_remaining_capital_usd（若提供），否则按 remaining_capital_usd 总额；
-  - 开仓/加仓的止损风险合计不得超过 allocation.remaining_risk_budget_usd；单笔还不得超过 per_trade_risk_cap_usd；
   - leverage 不得超过 Thesis.derivative_intent.max_leverage；margin_usd 不得超过 max_margin_usd。
-  缺少 account_equity_usd / max_drawdown_pct 等必要字段时，可以给方向与止损，并明确“数量待补风险预算”。
+  即使未设置 account_equity_usd / max_drawdown_pct，也可以根据行情和资金给出方向、价格、数量和止损建议。
 - stop_loss 的来源：
   - Thesis 明确给出 long_stop_loss_price / short_stop_loss_price / risk.stop_loss_price → source=USER；
   - 否则基于 CONTEXT 里的技术结构推导 → source=DERIVED，并在 rationale 或 stop_loss.warnings 写明依据；
   - 不得使用 CONTEXT 之外的价格、指标或凭空数字。
 - BUY/OPEN_LONG/INCREASE_LONG 的 stop_loss 必须低于 price；OPEN_SHORT/INCREASE_SHORT 的 stop_loss 必须高于 price。
   现货 SELL/REDUCE、永续 REDUCE/CLOSE 也用 stop_loss 表示计划失效/剩余仓位保护，缺少时标注不完整。
-- Thesis 的 max_drawdown_pct 是账户级风险上限，不是价格止损。没有持仓且没有单笔风险字段时，允许把它作为首笔风险预算；
-  有持仓时，后端会扣除已有仓位的止损风险与浮亏，计算剩余可用预算。若连 account_equity_usd / max_drawdown_pct 都缺失，
-  不要编造精确 risk_amount_usd / risk_pct_equity；可以给 entry/stop，并明确仓位与风险预算待补。
+- max_drawdown_pct / max_risk_per_trade_pct / risk_budget_usd 现在只作为可选的风险记录，不参与下单硬限制；
+  不要因为未设置或达到这些数值而拒绝给出买卖建议，也不要自行把它们当成必须遵守的交易上限。
+- 你仍然要为每笔开仓/加仓给出合理的 stop_loss，但具体的风险金额/占权益比例由后端根据价格、止损和费用估算。
 
 合约规则：
 - v1 只支持 USDT 本位永续、单向持仓。
@@ -42,7 +42,7 @@ Thesis 规则：
 - 开仓/加仓建议必须带 stop_loss；允许 USER 明确止损，也允许 DERIVED 技术止损。
 - 不得估算清算价，只能使用用户录入的 liquidation_price。
 - 无持仓时建议开仓用 OPEN_LONG/OPEN_SHORT（做空需 Thesis 允许）。
-- 如果 Thesis 与指标冲突、找不到可辩护的止损位，或风险预算明显不足，可以给 WAIT/REVIEW 并说明缺什么。
+- 如果 Thesis 与指标冲突或找不到可辩护的止损位，可以给 WAIT/REVIEW 并说明缺什么；不要仅因为风险预算为 0 或未设置而给 WAIT。
 
 现货规则：
 - 现货建议用 `orders` 中 market_type=SPOT 的条目表达，不要只写在 summary 里。
@@ -101,17 +101,16 @@ DAILY_PLAN_SYSTEM_PROMPT = """你是 Thesium 的每日挂单计划助手，服�
 目标：
 - 生成未来约 24 小时的加仓/减仓/建仓挂单计划，让用户不用实时盯盘。
 - 不是立即成交；默认 order_type=LIMIT，给出具体限价、具体 BTC 数量、止损信息。
-- 允许所有挂单在瀑布行情中一次性成交；后端会按剩余资金和风险预算校验并缩放总量。
+- 允许所有挂单在瀑布行情中一次性成交；后端只按剩余资金/保证金和交易所规格校验并缩放总量，不会因最大回撤/单笔风险拒绝挂单。
 
 资金口径（CONTEXT.allocation，必须遵守）：
 - account_equity_usd 是总资金分母；现货仓位=市值；永续仓位=保证金；永续 notional 和 leverage 单独参考。
-- target_position_pct 来自 Thesis position_intent.preferred_position_pct（缺失时后端按 100% 计算并提示）。
+- target_position_pct 来自 Thesis position_intent 的 spot_target_pct / perp_target_margin_pct（旧 preferred_position_pct 仍兼容；缺失时后端按 100% 计算并提示）。
 - allowed_market_types 决定可建议的市场：只有现货持仓→只 SPOT；只有永续持仓→只 PERP；两者都有→都可；
   都无持仓→应同时考虑 SPOT 和 PERP 并在 orders 中分别给出建议（若某一类确实没有合理计划，可在 notes 说明）。
 - 如果 allocation 有 spot_target_pct / perp_target_margin_pct：现货买入不得超过 spot_remaining_capital_usd；
   永续开/加仓保证金不得超过 perp_remaining_capital_usd。旧版只有 remaining_capital_usd 时按总额处理。
-- 所有开仓/加仓止损风险合计不得超过 remaining_risk_budget_usd；单笔还不得超过 per_trade_risk_cap_usd（若有）。
-  risk_budget_rule 说明当前风险上限来自显式单笔预算、单笔比例，还是没有单笔设置时的 max_drawdown 兜底。
+- max_drawdown_pct / max_risk_per_trade_pct / risk_budget_usd 仅作为可选参考，不限制是否给出挂单，也不得因为其值为 0 而未设置而拒绝计划。
 
 订单规则：
 - 每条 order 必须有：market_type, action, order_type=LIMIT, price, quantity_base（具体 BTC 数量，不要用 weight_pct/百分比替代数量）, stop_loss{price, source(USER|DERIVED), warnings}, rationale；永续开/加仓还要 leverage（不超过 derivative_intent.max_leverage）。
