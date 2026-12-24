@@ -193,6 +193,8 @@ export interface PositionEvent {
   fee: string
   occurred_at: string
   note: string | null
+  before_state?: Record<string, unknown> | null
+  after_state?: Record<string, unknown> | null
 }
 
 export interface DerivativeEvent {
@@ -202,8 +204,12 @@ export interface DerivativeEvent {
   quantity_base: string | null
   price: string | null
   fee: string
+  margin_delta?: string | null
+  funding_amount?: string | null
   occurred_at: string
   note: string | null
+  before_state?: Record<string, unknown> | null
+  after_state?: Record<string, unknown> | null
 }
 
 export interface LLMStatus {
@@ -910,6 +916,32 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateSpotEvent: (streamId: string, eventId: string, payload: SpotEventInput) =>
+    request<Portfolio>(`/api/v1/streams/${streamId}/position-events/${eventId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSpotEvent: (streamId: string, eventId: string) =>
+    request<Portfolio>(`/api/v1/streams/${streamId}/position-events/${eventId}`, {
+      method: 'DELETE',
+    }),
+  updateDerivativeEvent: (
+    streamId: string,
+    eventId: string,
+    payload: DerivativeEventInput,
+  ) =>
+    request<Portfolio>(
+      `/api/v1/streams/${streamId}/derivative-position-events/${eventId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
+  deleteDerivativeEvent: (streamId: string, eventId: string) =>
+    request<Portfolio>(
+      `/api/v1/streams/${streamId}/derivative-position-events/${eventId}`,
+      { method: 'DELETE' },
+    ),
   marketOverview: (symbol: string) =>
     request<MarketOverview>(`/api/v1/assets/${symbol}/market/overview`),
   candles: (symbol: string, timeframe: string, limit = 200) =>

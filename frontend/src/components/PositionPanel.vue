@@ -8,8 +8,6 @@ import {
   type Portfolio,
   type PositionEvent,
   type SpotEventInput,
-  type StopLossPreviewResult,
-  type ThesisVersion,
 } from '@/api/client'
 
 const props = defineProps<{
@@ -18,10 +16,9 @@ const props = defineProps<{
 }>()
 
 const tab = ref<'spot' | 'perp'>('spot')
+const editingSpotId = ref<string | null>(null)
+const editingDerivativeId = ref<string | null>(null)
 const portfolio = ref<Portfolio | null>(null)
-const thesis = ref<ThesisVersion | null>(null)
-const stopPreview = ref<StopLossPreviewResult | null>(null)
-const previewing = ref(false)
 const spotEvents = ref<PositionEvent[]>([])
 const derivativeEvents = ref<DerivativeEvent[]>([])
 const loading = ref(true)
@@ -36,7 +33,7 @@ const spotTime = ref(localNow())
 const spotNote = ref('')
 
 const perpKind = ref<
-  'OPEN' | 'INCREASE' | 'REDUCE' | 'CLOSE' | 'ADJUST_MARGIN' | 'CORRECTION'
+  'OPEN' | 'INCREASE' | 'REDUCE' | 'CLOSE' | 'ADJUST_MARGIN' | 'FUNDING' | 'CORRECTION'
 >('OPEN')
 const perpSide = ref<'LONG' | 'SHORT'>('LONG')
 const perpQty = ref('0.01')
@@ -46,16 +43,11 @@ const perpMargin = ref('')
 const perpLiq = ref('')
 const perpFee = ref('0')
 const perpMarginDelta = ref('')
+const perpFundingAmount = ref('')
 const perpTime = ref(localNow())
 const perpNote = ref('')
 
 const spot = computed(() => portfolio.value?.spot ?? null)
-const riskParams = computed<Record<string, unknown>>(
-  () => (thesis.value?.structured_content?.risk as Record<string, unknown>) ?? {},
-)
-const derivativeIntent = computed<Record<string, unknown>>(
-  () => (thesis.value?.structured_content?.derivative_intent as Record<string, unknown>) ?? {},
-)
 const perp = computed(() => portfolio.value?.derivative ?? null)
 const hasDerivative = computed(() => perp.value !== null)
 const liqDanger = computed(() => {
@@ -65,6 +57,11 @@ const liqDanger = computed(() => {
 
 function localNow(): string {
   const date = new Date()
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function toLocalInput(value: string): string {
+  const date = new Date(value)
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
@@ -100,17 +97,14 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const [portfolioResult, spotEventResult, derivativeEventResult, thesisResult] =
-      await Promise.all([
-        api.portfolio(props.streamId),
-        api.spotEvents(props.streamId),
-        api.derivativeEvents(props.streamId),
-        api.thesis(props.streamId),
-      ])
+    const [portfolioResult, spotEventResult, derivativeEventResult] = await Promise.all([
+      api.portfolio(props.streamId),
+      api.spotEvents(props.streamId),
+      api.derivativeEvents(props.streamId),
+    ])
     portfolio.value = portfolioResult
-    thesis.value = thesisResult
-    spotEvents.value = spotEventResult.slice(0, 5)
-    derivativeEvents.value = derivativeEventResult.slice(0, 5)
+    spotEvents.value = spotEventResult.slice(0, 20)
+    derivativeEvents.value = derivativeEventResult.slice(0, 20)
     const state = portfolioResult.derivative?.state
     if (state) {
       perpSide.value = state.side === 'SHORT' ? 'SHORT' : 'LONG'
@@ -139,8 +133,14 @@ async function submitSpot(): Promise<void> {
     } else {
       payload.avg_cost = spotPrice.value
     }
-    await api.createSpotEvent(props.streamId, payload)
-    spotNote.value = ''
+    if (editingSpotId.value) {
+      const eventId = editingSpotId.value
+      await api.updateSpotEvent(props.streamId, eventId, payload)
+      resetSpotForm()
+    } else {
+      await api.createSpotEvent(props.streamId, payload)
+      spotNote.value = ''
+    }
     await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '现货事件提交失败'
@@ -185,47 +185,10 @@ function buildDerivativePayload(): DerivativeEventInput {
   if (perpKind.value === 'ADJUST_MARGIN') {
     payload.margin = perpMargin.value
   }
-  return payload
-}
-
-async function previewStop(): Promise<void> {
-  previewing.value = true
-  error.value = null
-  stopPreview.value = null
-  try {
-    const equity = String(riskParams.value.account_equity_usd ?? '')
-    const maxDrawdown = String(riskParams.value.max_drawdown_pct ?? '')
-    if (!equity || !maxDrawdown) {
-      throw new Error('Thesis 的 risk 里缺少 account_equity_usd 或 max_drawdown_pct')
-    }
-    if (!perpPrice.value || !perpQty.value) {
-      throw new Error('请先填写开仓价与数量')
-    }
-    const explicit = perpSide.value === 'SHORT'
-      ? derivativeIntent.value.short_stop_loss_price
-      : derivativeIntent.value.long_stop_loss_price
-    stopPreview.value = await api.previewStopLoss({
-      side: perpSide.value,
-      entry_price: perpPrice.value,
-      quantity_base: perpQty.value,
-      account_equity_usd: equity,
-      max_drawdown_pct: maxDrawdown,
-      max_concurrent_positions: Number(riskParams.value.max_concurrent_positions ?? 5),
-      max_risk_per_trade_pct: riskParams.value.max_risk_per_trade_pct
-        ? String(riskParams.value.max_risk_per_trade_pct)
-        : undefined,
-      risk_budget_usd: riskParams.value.risk_budget_usd
-        ? String(riskParams.value.risk_budget_usd)
-        : undefined,
-      explicit_stop: explicit ? String(explicit) : undefined,
-      liquidation_price: perpLiq.value || undefined,
-      fee_buffer_usd: perpFee.value || undefined,
-    })
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : '止损预览失败'
-  } finally {
-    previewing.value = false
+  if (perpKind.value === 'FUNDING') {
+    payload.funding_amount = perpFundingAmount.value
   }
+  return payload
 }
 
 async function submitDerivative(): Promise<void> {
@@ -233,8 +196,14 @@ async function submitDerivative(): Promise<void> {
   error.value = null
   try {
     const payload = buildDerivativePayload()
-    await api.createDerivativeEvent(props.streamId, payload)
-    perpNote.value = ''
+    if (editingDerivativeId.value) {
+      const eventId = editingDerivativeId.value
+      await api.updateDerivativeEvent(props.streamId, eventId, payload)
+      resetDerivativeForm()
+    } else {
+      await api.createDerivativeEvent(props.streamId, payload)
+      perpNote.value = ''
+    }
     await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '永续事件提交失败'
@@ -244,10 +213,101 @@ async function submitDerivative(): Promise<void> {
 }
 
 watch([tab, hasDerivative], () => {
-  if (tab.value === 'perp' && hasDerivative.value && perpKind.value === 'OPEN') {
+  if (
+    tab.value === 'perp' &&
+    hasDerivative.value &&
+    perpKind.value === 'OPEN' &&
+    !editingDerivativeId.value
+  ) {
     perpKind.value = 'INCREASE'
   }
 })
+
+function resetSpotForm(): void {
+  editingSpotId.value = null
+  spotKind.value = 'BUY'
+  spotQty.value = '0.01'
+  spotPrice.value = ''
+  spotFee.value = '0'
+  spotTime.value = localNow()
+  spotNote.value = ''
+}
+
+function resetDerivativeForm(): void {
+  editingDerivativeId.value = null
+  perpKind.value = hasDerivative.value ? 'INCREASE' : 'OPEN'
+  perpSide.value = 'LONG'
+  perpQty.value = '0.01'
+  perpPrice.value = ''
+  perpLeverage.value = '3'
+  perpMargin.value = ''
+  perpLiq.value = ''
+  perpFee.value = '0'
+  perpMarginDelta.value = ''
+  perpFundingAmount.value = ''
+  perpTime.value = localNow()
+  perpNote.value = ''
+}
+
+function startEditSpot(event: PositionEvent): void {
+  editingSpotId.value = event.id
+  tab.value = 'spot'
+  spotKind.value = event.kind as 'BUY' | 'SELL' | 'OPENING' | 'CORRECTION'
+  spotQty.value = event.quantity ?? ''
+  spotPrice.value = event.price ?? ''
+  spotFee.value = event.fee ?? '0'
+  spotTime.value = toLocalInput(event.occurred_at)
+  spotNote.value = event.note ?? ''
+}
+
+function startEditDerivative(event: DerivativeEvent): void {
+  editingDerivativeId.value = event.id
+  tab.value = 'perp'
+  perpKind.value = event.kind as
+    | 'OPEN'
+    | 'INCREASE'
+    | 'REDUCE'
+    | 'CLOSE'
+    | 'ADJUST_MARGIN'
+    | 'FUNDING'
+    | 'CORRECTION'
+  perpSide.value = event.side === 'SHORT' ? 'SHORT' : 'LONG'
+  perpQty.value = event.quantity_base ?? ''
+  perpPrice.value = event.price ?? ''
+  const after = event.after_state ?? {}
+  perpLeverage.value = String(after.leverage ?? perpLeverage.value)
+  perpMargin.value = String(after.margin ?? '')
+  perpLiq.value = String(after.liquidation_price ?? '')
+  perpFee.value = event.fee ?? '0'
+  perpMarginDelta.value = event.margin_delta ?? ''
+  perpFundingAmount.value = event.funding_amount ?? ''
+  perpTime.value = toLocalInput(event.occurred_at)
+  perpNote.value = event.note ?? ''
+}
+
+async function deleteSpotEvent(event: PositionEvent): Promise<void> {
+  if (!window.confirm('删除这条现货历史记录？系统会根据剩余记录重新计算持仓。')) return
+  error.value = null
+  try {
+    await api.deleteSpotEvent(props.streamId, event.id)
+    if (editingSpotId.value === event.id) resetSpotForm()
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : '删除现货记录失败'
+  }
+}
+
+async function deleteDerivativeEvent(event: DerivativeEvent): Promise<void> {
+  if (!window.confirm('删除这条永续历史记录？系统会根据剩余记录重新计算持仓。')) return
+  error.value = null
+  try {
+    await api.deleteDerivativeEvent(props.streamId, event.id)
+    if (editingDerivativeId.value === event.id) resetDerivativeForm()
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : '删除永续记录失败'
+  }
+}
 
 function onPortfolioChanged(): void {
   void load()
@@ -354,7 +414,8 @@ onUnmounted(() => {
       </article>
 
       <form v-if="tab === 'spot'" class="position-form" @submit.prevent="submitSpot">
-        <p class="card-kicker">记录现货</p>
+        <p class="card-kicker">{{ editingSpotId ? '编辑现货历史' : '记录现货' }}</p>
+        <p v-if="editingSpotId" class="notice">正在编辑历史记录，保存后会按时间顺序重算持仓。</p>
         <label class="form-field">
           <span>类型</span>
           <select v-model="spotKind">
@@ -380,31 +441,39 @@ onUnmounted(() => {
           <span>成交时间</span>
           <input v-model="spotTime" type="datetime-local" />
         </label>
+        <label class="form-field">
+          <span>备注</span>
+          <input v-model="spotNote" type="text" maxlength="500" placeholder="可选" />
+        </label>
         <button class="primary-button" type="submit" :disabled="submitting">
-          {{ submitting ? '提交中…' : '记录现货事件' }}
+          {{ submitting ? '提交中…' : editingSpotId ? '保存修改' : '记录现货事件' }}
+        </button>
+        <button v-if="editingSpotId" class="ghost-button" type="button" @click="resetSpotForm">
+          取消编辑
         </button>
       </form>
 
       <form v-else class="position-form" @submit.prevent="submitDerivative">
-        <p class="card-kicker">记录永续</p>
+        <p class="card-kicker">{{ editingDerivativeId ? '编辑永续历史' : '记录永续' }}</p>
+        <p v-if="editingDerivativeId" class="notice">正在编辑历史记录，保存后会按时间顺序重算持仓。</p>
         <p class="muted form-help">
-          `derivative` 是真实永续持仓；`risk_plan` 由程序根据持仓 + Thesis 风险参数计算，不是手填字段。
-          开仓前可先用「计算建议止损」预览。
+          每个事件都会影响当前持仓；下方历史明细可编辑或删除，系统会重放剩余事件重算持仓。
         </p>
-        <p v-if="hasDerivative" class="notice">
+        <p v-if="hasDerivative && !editingDerivativeId" class="notice">
           已有 {{ perp?.state.side }} 持仓。再次买入请选「加仓」，系统会合并为一条净持仓并重算均价；
-          要修改整体持仓用「修正持仓」，要清空用「平仓」。单笔历史事件目前不可编辑或删除。
+          要修改整体持仓用「修正持仓」，要清空用「平仓」。
         </p>
         <label class="form-field">
           <span>动作</span>
           <select v-model="perpKind">
-            <option value="OPEN" :disabled="hasDerivative">
-              开仓{{ hasDerivative ? '（已有持仓，请用加仓）' : '' }}
+            <option value="OPEN" :disabled="hasDerivative && !editingDerivativeId">
+              开仓{{ hasDerivative && !editingDerivativeId ? '（已有持仓，请用加仓）' : '' }}
             </option>
             <option value="INCREASE">加仓（合并均价）</option>
             <option value="REDUCE">减仓</option>
             <option value="CLOSE">平仓</option>
             <option value="ADJUST_MARGIN">调整保证金</option>
+            <option value="FUNDING">资金费</option>
             <option value="CORRECTION">修正持仓</option>
           </select>
         </label>
@@ -415,11 +484,11 @@ onUnmounted(() => {
             <option value="SHORT">SHORT</option>
           </select>
         </label>
-        <label v-if="perpKind !== 'ADJUST_MARGIN'" class="form-field">
+        <label v-if="perpKind !== 'ADJUST_MARGIN' && perpKind !== 'FUNDING'" class="form-field">
           <span>数量（BTC）</span>
           <input v-model="perpQty" type="text" inputmode="decimal" />
         </label>
-        <label v-if="perpKind !== 'ADJUST_MARGIN'" class="form-field">
+        <label v-if="perpKind !== 'ADJUST_MARGIN' && perpKind !== 'FUNDING'" class="form-field">
           <span>成交价</span>
           <input v-model="perpPrice" type="text" inputmode="decimal" placeholder="USDT" />
         </label>
@@ -427,7 +496,10 @@ onUnmounted(() => {
           <span>杠杆</span>
           <input v-model="perpLeverage" type="text" inputmode="decimal" />
         </label>
-        <label v-if="perpKind !== 'INCREASE' && perpKind !== 'CLOSE'" class="form-field">
+        <label
+          v-if="['OPEN', 'CORRECTION', 'REDUCE', 'ADJUST_MARGIN'].includes(perpKind)"
+          class="form-field"
+        >
           <span>保证金</span>
           <input v-model="perpMargin" type="text" inputmode="decimal" placeholder="USDT" />
         </label>
@@ -439,6 +511,10 @@ onUnmounted(() => {
           <span>追加保证金</span>
           <input v-model="perpMarginDelta" type="text" inputmode="decimal" />
         </label>
+        <label v-if="perpKind === 'FUNDING'" class="form-field">
+          <span>资金费金额（正数=支出，负数=收入）</span>
+          <input v-model="perpFundingAmount" type="text" inputmode="decimal" />
+        </label>
         <label class="form-field">
           <span>手续费</span>
           <input v-model="perpFee" type="text" inputmode="decimal" />
@@ -447,34 +523,21 @@ onUnmounted(() => {
           <span>成交时间</span>
           <input v-model="perpTime" type="datetime-local" />
         </label>
-
-        <div v-if="perpKind === 'OPEN' || perpKind === 'INCREASE'" class="stop-preview-actions">
-          <button class="ghost-button" type="button" :disabled="previewing" @click="previewStop">
-            {{ previewing ? '计算中…' : '计算建议止损' }}
-          </button>
-          <span class="muted">按 Thesis 的权益/回撤推导</span>
-        </div>
-        <div v-if="stopPreview" class="stop-preview">
-          <div class="stop-preview-head">
-            <strong>建议止损 {{ stopPreview.effective_stop }}</strong>
-            <span class="mono">{{ stopPreview.stop_source }}</span>
-          </div>
-          <p class="muted">
-            单笔风险 {{ stopPreview.risk_amount_usd }} USDT ·
-            权益 {{ stopPreview.risk_pct_equity }}% ·
-            距开仓 {{ stopPreview.stop_distance_pct }}%
-          </p>
-          <p v-if="!stopPreview.within_budget" class="error">该止损超出单笔风险预算</p>
-          <ul v-if="stopPreview.warnings.length" class="warning-list">
-            <li v-for="warning in stopPreview.warnings" :key="warning">{{ warning }}</li>
-          </ul>
-          <p v-if="stopPreview.assumptions.length" class="muted">
-            {{ stopPreview.assumptions.join(' · ') }}
-          </p>
-        </div>
+        <label class="form-field">
+          <span>备注</span>
+          <input v-model="perpNote" type="text" maxlength="500" placeholder="可选" />
+        </label>
 
         <button class="primary-button" type="submit" :disabled="submitting">
-          {{ submitting ? '提交中…' : '记录永续事件' }}
+          {{ submitting ? '提交中…' : editingDerivativeId ? '保存修改' : '记录永续事件' }}
+        </button>
+        <button
+          v-if="editingDerivativeId"
+          class="ghost-button"
+          type="button"
+          @click="resetDerivativeForm"
+        >
+          取消编辑
         </button>
       </form>
     </div>
@@ -483,20 +546,26 @@ onUnmounted(() => {
       <details>
         <summary>最近现货事件（{{ spotEvents.length }}）</summary>
         <ul>
-          <li v-for="event in spotEvents" :key="event.id">
+          <li v-for="event in spotEvents" :key="event.id" :class="{ editing: editingSpotId === event.id }">
             <span>{{ event.kind }}</span>
             <span class="mono">{{ fmt(event.quantity, 6) }} @ {{ fmt(event.price, 2) }}</span>
             <span class="mono">{{ fmtTime(event.occurred_at) }}</span>
+            <span v-if="event.note" class="muted">{{ event.note }}</span>
+            <button class="ghost-button small" type="button" @click="startEditSpot(event)">编辑</button>
+            <button class="ghost-button small danger" type="button" @click="deleteSpotEvent(event)">删除</button>
           </li>
         </ul>
       </details>
       <details>
         <summary>最近永续事件（{{ derivativeEvents.length }}）</summary>
         <ul>
-          <li v-for="event in derivativeEvents" :key="event.id">
+          <li v-for="event in derivativeEvents" :key="event.id" :class="{ editing: editingDerivativeId === event.id }">
             <span>{{ event.kind }} · {{ event.side }}</span>
             <span class="mono">{{ fmt(event.quantity_base, 6) }} @ {{ fmt(event.price, 2) }}</span>
             <span class="mono">{{ fmtTime(event.occurred_at) }}</span>
+            <span v-if="event.note" class="muted">{{ event.note }}</span>
+            <button class="ghost-button small" type="button" @click="startEditDerivative(event)">编辑</button>
+            <button class="ghost-button small danger" type="button" @click="deleteDerivativeEvent(event)">删除</button>
           </li>
         </ul>
       </details>

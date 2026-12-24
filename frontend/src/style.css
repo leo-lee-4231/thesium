@@ -2816,3 +2816,14 @@ a {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+
+.event-lists li.editing {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 6px;
+}
+
+.ghost-button.danger {
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.35);
+}

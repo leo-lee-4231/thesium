@@ -38,7 +38,12 @@ def _error(exc: PortfolioError) -> HTTPException:
     status = 400
     if exc.code == "NOT_FOUND":
         status = 404
-    elif exc.code in {"POSITION_SIDE_CONFLICT", "POSITION_EXISTS", "INSUFFICIENT_POSITION"}:
+    elif exc.code in {
+        "POSITION_SIDE_CONFLICT",
+        "POSITION_EXISTS",
+        "INSUFFICIENT_POSITION",
+        "NO_POSITION",
+    }:
         status = 409
     return HTTPException(status_code=status, detail=f"{exc.code}: {exc.message}")
 
@@ -118,6 +123,36 @@ def _derivative_event(event: DerivativePositionEvent) -> dict[str, object]:
     }
 
 
+def _spot_command(payload: SpotEventCreate) -> SpotCommand:
+    return SpotCommand(
+        kind=payload.kind,
+        quantity=payload.quantity,
+        price=payload.price,
+        avg_cost=payload.avg_cost,
+        fee=payload.fee,
+        occurred_at=payload.occurred_at,
+        note=payload.note,
+    )
+
+
+def _derivative_command(payload: DerivativeEventCreate) -> DerivativeCommand:
+    return DerivativeCommand(
+        kind=payload.kind,
+        side=payload.side,
+        quantity_base=payload.quantity_base,
+        price=payload.price,
+        leverage=payload.leverage,
+        margin_mode=payload.margin_mode,
+        margin=payload.margin,
+        liquidation_price=payload.liquidation_price,
+        fee=payload.fee,
+        margin_delta=payload.margin_delta,
+        funding_amount=payload.funding_amount,
+        occurred_at=payload.occurred_at,
+        note=payload.note,
+    )
+
+
 @router.get("/portfolio")
 async def get_portfolio(
     stream_id: UUID,
@@ -174,6 +209,37 @@ async def list_spot_events(
         .limit(limit)
     )
     return [_spot_event(event) for event in rows.scalars().all()]
+
+
+@router.patch("/position-events/{event_id}")
+async def update_spot_event(
+    stream_id: UUID,
+    event_id: UUID,
+    payload: SpotEventCreate,
+    market: Annotated[MarketService, Depends(get_market_service)],
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    service = PortfolioService(session)
+    try:
+        await service.edit_spot_event(stream_id, event_id, _spot_command(payload))
+    except PortfolioError as exc:
+        raise _error(exc) from exc
+    return await _portfolio(session, stream_id, service, market)
+
+
+@router.delete("/position-events/{event_id}")
+async def remove_spot_event(
+    stream_id: UUID,
+    event_id: UUID,
+    market: Annotated[MarketService, Depends(get_market_service)],
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    service = PortfolioService(session)
+    try:
+        await service.delete_spot_event(stream_id, event_id)
+    except PortfolioError as exc:
+        raise _error(exc) from exc
+    return await _portfolio(session, stream_id, service, market)
 
 
 @router.get("/position-snapshots")
@@ -270,6 +336,41 @@ async def list_derivative_events(
         .limit(limit)
     )
     return [_derivative_event(event) for event in rows.scalars().all()]
+
+
+@router.patch("/derivative-position-events/{event_id}")
+async def update_derivative_event(
+    stream_id: UUID,
+    event_id: UUID,
+    payload: DerivativeEventCreate,
+    market: Annotated[MarketService, Depends(get_market_service)],
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    _, perp_mark, _ = await _marks(session, market, stream_id)
+    service = PortfolioService(session)
+    try:
+        await service.edit_derivative_event(
+            stream_id, event_id, _derivative_command(payload), mark_price=perp_mark
+        )
+    except PortfolioError as exc:
+        raise _error(exc) from exc
+    return await _portfolio(session, stream_id, service, market)
+
+
+@router.delete("/derivative-position-events/{event_id}")
+async def remove_derivative_event(
+    stream_id: UUID,
+    event_id: UUID,
+    market: Annotated[MarketService, Depends(get_market_service)],
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    _, perp_mark, _ = await _marks(session, market, stream_id)
+    service = PortfolioService(session)
+    try:
+        await service.delete_derivative_event(stream_id, event_id, mark_price=perp_mark)
+    except PortfolioError as exc:
+        raise _error(exc) from exc
+    return await _portfolio(session, stream_id, service, market)
 
 
 @router.get("/derivative-position-snapshots")

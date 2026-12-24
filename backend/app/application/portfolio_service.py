@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -90,6 +90,151 @@ def _as_decimal(value: object) -> Decimal | None:
     if value is None:
         return None
     return Decimal(str(value))
+
+
+def _apply_spot_event(state: SpotState, event: PositionEvent) -> SpotState:
+    kind = event.kind.upper()
+    quantity = event.quantity or Decimal("0")
+    if kind == "BUY":
+        if event.price is None:
+            raise PortfolioError("INVALID_ARGUMENT", "BUY requires price")
+        return spot_buy(state, quantity, event.price, event.fee)
+    if kind == "SELL":
+        if event.price is None:
+            raise PortfolioError("INVALID_ARGUMENT", "SELL requires price")
+        return spot_sell(state, quantity, event.price, event.fee)
+    if kind == "OPENING":
+        if event.price is None:
+            raise PortfolioError("INVALID_ARGUMENT", "OPENING requires avg_cost")
+        return spot_opening(state, quantity, event.price)
+    if kind == "CORRECTION":
+        if event.price is None and quantity > 0:
+            raise PortfolioError("INVALID_ARGUMENT", "CORRECTION requires avg_cost")
+        return spot_correction(state, quantity, event.price or Decimal("0"))
+    raise PortfolioError("INVALID_ARGUMENT", f"unsupported spot kind: {kind}")
+
+
+def _derivative_command_from_event(
+    event: DerivativePositionEvent,
+) -> DerivativeCommand:
+    after = event.after_state or {}
+    before = event.before_state or {}
+    kind = event.kind.upper()
+    leverage = _as_decimal(after.get("leverage")) if after.get("leverage") is not None else None
+    margin = _as_decimal(after.get("margin")) if after.get("margin") is not None else None
+    liquidation = (
+        _as_decimal(after.get("liquidation_price"))
+        if after.get("liquidation_price") is not None
+        else None
+    )
+    if kind == "REDUCE":
+        before_margin = (
+            _as_decimal(before.get("margin")) if before.get("margin") is not None else None
+        )
+        after_margin = (
+            _as_decimal(after.get("margin")) if after.get("margin") is not None else None
+        )
+        margin = after_margin if after_margin != before_margin else None
+    return DerivativeCommand(
+        kind=kind,
+        side=event.side,
+        quantity_base=event.quantity_base,
+        price=event.price,
+        leverage=leverage,
+        margin_mode=str(after.get("margin_mode") or "ISOLATED"),
+        margin=margin,
+        liquidation_price=liquidation,
+        fee=event.fee,
+        margin_delta=event.margin_delta,
+        funding_amount=event.funding_amount,
+        occurred_at=event.occurred_at,
+        note=event.note,
+    )
+
+
+def _apply_derivative_command(
+    state: DerivativeState, command: DerivativeCommand, *, has_position: bool
+) -> DerivativeState:
+    kind = command.kind.upper()
+    if kind == "OPEN":
+        if state.quantity_base > 0:
+            raise PortfolioError("POSITION_EXISTS", "close the current position before opening")
+        if not command.side or command.price is None or command.leverage is None:
+            raise PortfolioError("INVALID_ARGUMENT", "OPEN requires side/price/leverage")
+        if command.quantity_base is None or command.margin is None:
+            raise PortfolioError("INVALID_ARGUMENT", "OPEN requires quantity_base/margin")
+        return derivative_open(
+            side=command.side,
+            quantity=command.quantity_base,
+            price=command.price,
+            leverage=command.leverage,
+            margin=command.margin,
+            fee=command.fee,
+            liquidation_price=command.liquidation_price,
+        )
+    if not has_position:
+        raise PortfolioError("NO_POSITION", "no derivative position")
+    if command.side and command.side != state.side:
+        raise PortfolioError("POSITION_SIDE_CONFLICT", "side does not match position")
+    if kind == "INCREASE":
+        if command.quantity_base is None or command.price is None:
+            raise PortfolioError("INVALID_ARGUMENT", "INCREASE requires quantity_base/price")
+        return derivative_increase(
+            state,
+            quantity=command.quantity_base,
+            price=command.price,
+            fee=command.fee,
+            margin_delta=command.margin_delta,
+        )
+    if kind == "REDUCE":
+        if command.quantity_base is None or command.price is None:
+            raise PortfolioError("INVALID_ARGUMENT", "REDUCE requires quantity_base/price")
+        return derivative_reduce(
+            state,
+            quantity=command.quantity_base,
+            price=command.price,
+            fee=command.fee,
+            margin=command.margin,
+        )
+    if kind == "CLOSE":
+        if command.price is None:
+            raise PortfolioError("INVALID_ARGUMENT", "CLOSE requires price")
+        return derivative_reduce(
+            state,
+            quantity=state.quantity_base,
+            price=command.price,
+            fee=command.fee,
+        )
+    if kind == "ADJUST_MARGIN":
+        if command.margin is None:
+            raise PortfolioError("INVALID_ARGUMENT", "ADJUST_MARGIN requires margin")
+        return derivative_adjust_margin(state, command.margin)
+    if kind == "FUNDING":
+        if command.funding_amount is None:
+            raise PortfolioError("INVALID_ARGUMENT", "FUNDING requires funding_amount")
+        return derivative_funding(state, command.funding_amount)
+    if kind == "CORRECTION":
+        if (
+            not command.side
+            or command.quantity_base is None
+            or command.price is None
+            or command.leverage is None
+            or command.margin is None
+        ):
+            raise PortfolioError(
+                "INVALID_ARGUMENT",
+                "CORRECTION requires side/quantity_base/price/leverage/margin",
+            )
+        return derivative_correction(
+            state,
+            side=command.side,
+            quantity=command.quantity_base,
+            entry_price=command.price,
+            leverage=command.leverage,
+            margin=command.margin,
+            liquidation_price=command.liquidation_price,
+        )
+    raise PortfolioError("INVALID_ARGUMENT", f"unsupported derivative kind: {kind}")
 
 
 class PortfolioService:
@@ -407,6 +552,317 @@ class PortfolioService:
             "state": _derivative_dict(after),
             "metrics": metrics,
         }
+
+    async def _load_spot_events(self, stream_id: UUID) -> list[PositionEvent]:
+        result = await self._session.execute(
+            select(PositionEvent)
+            .where(PositionEvent.stream_id == stream_id)
+            .order_by(
+                PositionEvent.occurred_at.asc(),
+                PositionEvent.created_at.asc(),
+                PositionEvent.id.asc(),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def _load_derivative_events(
+        self, stream_id: UUID
+    ) -> list[DerivativePositionEvent]:
+        result = await self._session.execute(
+            select(DerivativePositionEvent)
+            .where(DerivativePositionEvent.stream_id == stream_id)
+            .order_by(
+                DerivativePositionEvent.occurred_at.asc(),
+                DerivativePositionEvent.created_at.asc(),
+                DerivativePositionEvent.id.asc(),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def _replay_spot_events(
+        self, stream_id: UUID, events: list[PositionEvent]
+    ) -> SpotState:
+        stream = await self._stream(stream_id)
+        position = await self._session.scalar(
+            select(Position).where(Position.stream_id == stream_id)
+        )
+        if position is None and events:
+            position = Position(
+                stream_id=stream_id,
+                instrument_id=stream.primary_instrument_id,
+                quantity=Decimal("0"),
+                avg_cost=Decimal("0"),
+                cost_currency="USDT",
+                realized_pnl=Decimal("0"),
+                fee_paid=Decimal("0"),
+                version=1,
+            )
+            self._session.add(position)
+            await self._session.flush()
+
+        await self._session.execute(
+            delete(PositionSnapshot).where(PositionSnapshot.stream_id == stream_id)
+        )
+        state = SpotState()
+        version = 1
+        for event in events:
+            before = state
+            state = _apply_spot_event(before, event)
+            version += 1
+            event.kind = event.kind.upper()
+            event.side = event.kind if event.kind in {"BUY", "SELL"} else None
+            event.before_state = _spot_dict(before)
+            event.after_state = _spot_dict(state)
+            snapshot = PositionSnapshot(
+                stream_id=stream_id,
+                position_version=version,
+                as_of=event.occurred_at,
+                quantity=state.quantity,
+                avg_cost=state.avg_cost,
+                cost_currency="USDT",
+                realized_pnl=state.realized_pnl,
+                source_event_id=event.id,
+            )
+            self._session.add(snapshot)
+            await self._session.flush()
+            event.resulting_snapshot_id = snapshot.id
+
+        if position is not None:
+            position.quantity = state.quantity
+            position.avg_cost = state.avg_cost
+            position.realized_pnl = state.realized_pnl
+            position.fee_paid = state.fee_paid
+            position.version = version
+        return state
+
+    async def _replay_derivative_events(
+        self,
+        stream_id: UUID,
+        events: list[DerivativePositionEvent],
+        *,
+        mark_price: Decimal | None,
+        overrides: dict[UUID, DerivativeCommand] | None = None,
+    ) -> DerivativeState:
+        stream = await self._stream(stream_id)
+        instrument = await self._swap_instrument(stream)
+        position = await self._session.scalar(
+            select(DerivativePosition).where(DerivativePosition.stream_id == stream_id)
+        )
+        if position is None and events:
+            position = DerivativePosition(
+                stream_id=stream_id,
+                instrument_id=instrument.id,
+                side="LONG",
+                quantity_base=Decimal("0"),
+                entry_price=Decimal("0"),
+                leverage=Decimal("1"),
+                margin_mode="ISOLATED",
+                margin=Decimal("0"),
+                liquidation_price=None,
+                realized_pnl=Decimal("0"),
+                funding_fees=Decimal("0"),
+                version=1,
+            )
+            self._session.add(position)
+            await self._session.flush()
+
+        await self._session.execute(
+            delete(DerivativePositionSnapshot).where(
+                DerivativePositionSnapshot.stream_id == stream_id
+            )
+        )
+        if position is not None and not events:
+            position.side = "LONG"
+            position.quantity_base = Decimal("0")
+            position.entry_price = Decimal("0")
+            position.leverage = Decimal("1")
+            position.margin = Decimal("0")
+            position.liquidation_price = None
+            position.realized_pnl = Decimal("0")
+            position.funding_fees = Decimal("0")
+            position.version = 1
+            return DerivativeState()
+
+        state = DerivativeState()
+        version = 1
+        has_position = False
+        last_margin_mode = "ISOLATED"
+        for event in events:
+            before = state
+            command = (
+                overrides.get(event.id)
+                if overrides is not None and event.id in overrides
+                else _derivative_command_from_event(event)
+            )
+            assert command is not None
+            state = _apply_derivative_command(state, command, has_position=has_position)
+            has_position = True
+            last_margin_mode = command.margin_mode or last_margin_mode
+            version += 1
+            event.kind = command.kind.upper()
+            event.side = state.side
+            event.before_state = _derivative_dict(before)
+            event.after_state = {
+                **_derivative_dict(state),
+                "margin_mode": command.margin_mode or last_margin_mode,
+            }
+            mark = mark_price or command.price or state.entry_price
+            metrics = derivative_metrics(state, mark)
+            snapshot = DerivativePositionSnapshot(
+                stream_id=stream_id,
+                position_id=position.id if position is not None else instrument.id,
+                position_version=version,
+                as_of=event.occurred_at,
+                side=state.side,
+                quantity_base=state.quantity_base,
+                entry_price=state.entry_price,
+                leverage=state.leverage,
+                margin_mode=command.margin_mode or last_margin_mode,
+                margin=state.margin,
+                liquidation_price=state.liquidation_price,
+                mark_price=_as_decimal(metrics["mark_price"]),
+                notional=_as_decimal(metrics["notional"]),
+                unrealized_pnl=_as_decimal(metrics["unrealized_pnl"]),
+                roe=_as_decimal(metrics["roe"]),
+                liq_distance_pct=_as_decimal(metrics["liq_distance_pct"]),
+                risk_budget_usage_pct=None,
+                source_event_id=event.id,
+            )
+            self._session.add(snapshot)
+            await self._session.flush()
+            event.resulting_snapshot_id = snapshot.id
+
+        if position is not None:
+            position.side = state.side
+            position.quantity_base = state.quantity_base
+            position.entry_price = state.entry_price
+            position.leverage = state.leverage
+            position.margin_mode = last_margin_mode
+            position.margin = state.margin
+            position.liquidation_price = state.liquidation_price
+            position.realized_pnl = state.realized_pnl
+            position.funding_fees = state.funding_fees
+            position.version = version
+        return state
+
+    async def edit_spot_event(
+        self, stream_id: UUID, event_id: UUID, command: SpotCommand
+    ) -> None:
+        await self._stream(stream_id)
+        event = await self._session.scalar(
+            select(PositionEvent).where(
+                PositionEvent.id == event_id, PositionEvent.stream_id == stream_id
+            )
+        )
+        if event is None:
+            raise PortfolioError("NOT_FOUND", "spot event not found")
+        try:
+            event.kind = command.kind.upper()
+            event.quantity = command.quantity
+            event.price = (
+                command.price if command.price is not None else command.avg_cost
+            )
+            event.fee = command.fee
+            event.occurred_at = command.occurred_at
+            event.note = command.note
+            await self._session.flush()
+            events = await self._load_spot_events(stream_id)
+            await self._replay_spot_events(stream_id, events)
+            await self._session.commit()
+        except PortfolioError:
+            await self._session.rollback()
+            raise
+
+    async def delete_spot_event(self, stream_id: UUID, event_id: UUID) -> None:
+        await self._stream(stream_id)
+        event = await self._session.scalar(
+            select(PositionEvent).where(
+                PositionEvent.id == event_id, PositionEvent.stream_id == stream_id
+            )
+        )
+        if event is None:
+            raise PortfolioError("NOT_FOUND", "spot event not found")
+        try:
+            await self._session.execute(
+                delete(PositionSnapshot).where(PositionSnapshot.stream_id == stream_id)
+            )
+            await self._session.delete(event)
+            await self._session.flush()
+            events = await self._load_spot_events(stream_id)
+            await self._replay_spot_events(stream_id, events)
+            await self._session.commit()
+        except PortfolioError:
+            await self._session.rollback()
+            raise
+
+    async def edit_derivative_event(
+        self,
+        stream_id: UUID,
+        event_id: UUID,
+        command: DerivativeCommand,
+        *,
+        mark_price: Decimal | None = None,
+    ) -> None:
+        await self._stream(stream_id)
+        event = await self._session.scalar(
+            select(DerivativePositionEvent).where(
+                DerivativePositionEvent.id == event_id,
+                DerivativePositionEvent.stream_id == stream_id,
+            )
+        )
+        if event is None:
+            raise PortfolioError("NOT_FOUND", "derivative event not found")
+        try:
+            event.kind = command.kind.upper()
+            event.side = command.side
+            event.quantity_base = command.quantity_base
+            event.price = command.price
+            event.fee = command.fee
+            event.margin_delta = command.margin_delta
+            event.funding_amount = command.funding_amount
+            event.occurred_at = command.occurred_at
+            event.note = command.note
+            await self._session.flush()
+            events = await self._load_derivative_events(stream_id)
+            await self._replay_derivative_events(
+                stream_id,
+                events,
+                mark_price=mark_price,
+                overrides={event.id: command},
+            )
+            await self._session.commit()
+        except PortfolioError:
+            await self._session.rollback()
+            raise
+
+    async def delete_derivative_event(
+        self, stream_id: UUID, event_id: UUID, *, mark_price: Decimal | None = None
+    ) -> None:
+        await self._stream(stream_id)
+        event = await self._session.scalar(
+            select(DerivativePositionEvent).where(
+                DerivativePositionEvent.id == event_id,
+                DerivativePositionEvent.stream_id == stream_id,
+            )
+        )
+        if event is None:
+            raise PortfolioError("NOT_FOUND", "derivative event not found")
+        try:
+            await self._session.execute(
+                delete(DerivativePositionSnapshot).where(
+                    DerivativePositionSnapshot.stream_id == stream_id
+                )
+            )
+            await self._session.delete(event)
+            await self._session.flush()
+            events = await self._load_derivative_events(stream_id)
+            await self._replay_derivative_events(
+                stream_id, events, mark_price=mark_price
+            )
+            await self._session.commit()
+        except PortfolioError:
+            await self._session.rollback()
+            raise
 
     async def simulate_spot(
         self, stream_id: UUID, side: str, quantity: Decimal, assumed_price: Decimal
