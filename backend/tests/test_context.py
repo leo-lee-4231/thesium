@@ -1,7 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from uuid import uuid4
 
-from app.agent.context import candle_dict, recent_bar_payload
+from app.agent.context import candle_dict, recent_bar_payload, thesis_dict
 from app.infrastructure.market.base import Candle
 
 
@@ -56,3 +58,30 @@ def test_recent_bar_payload_merges_ohlc_and_indicators() -> None:
 
 def test_recent_bar_payload_zero_limit() -> None:
     assert recent_bar_payload([make_candle(0)], [], 0) == []
+
+
+def test_thesis_dict_strips_risk_budget_fields() -> None:
+    thesis = SimpleNamespace(
+        id=uuid4(),
+        version=1,
+        original_text="x",
+        final_text="x",
+        structured_content={
+            "risk": {
+                "account_equity_usd": "1000",
+                "max_drawdown_pct": "100",
+                "max_risk_per_trade_pct": "2",
+                "risk_budget_usd": "50",
+            },
+            "position_intent": {"spot_target_pct": "50"},
+        },
+        effective_from=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+    result = thesis_dict(thesis)  # type: ignore[arg-type]
+    content = result["structured_content"]
+    assert isinstance(content, dict)
+    risk = content["risk"]
+    assert "max_drawdown_pct" not in risk
+    assert "max_risk_per_trade_pct" not in risk
+    assert "risk_budget_usd" not in risk
+    assert risk["account_equity_usd"] == "1000"

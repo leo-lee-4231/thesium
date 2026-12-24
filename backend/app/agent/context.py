@@ -17,12 +17,14 @@ from app.application.portfolio_service import PortfolioService
 from app.application.thesis_service import ThesisService
 from app.db.models import (
     Asset,
+    DerivativePositionEvent,
     DerivativePositionSnapshot,
     Instrument,
     InvestmentDecision,
     InvestmentStream,
     InvestmentThesis,
     MarketSnapshot,
+    PositionEvent,
     PositionSnapshot,
 )
 from app.domain.risk import RiskError, StopLossInput, derive_stop_loss
@@ -51,6 +53,7 @@ class MonitorContext:
     risk_plan: dict[str, object] | None
     allocation: dict[str, object]
     daily_plan: dict[str, object] | None
+    position_history: dict[str, object]
     recent_decisions: list[dict[str, object]]
     context: dict[str, Any]
     digest: str
@@ -475,6 +478,75 @@ async def build_monitor_context(
         for decision in recent.scalars().all()
     ]
 
+    spot_event_rows = await session.execute(
+        select(PositionEvent)
+        .where(PositionEvent.stream_id == stream_id)
+        .order_by(PositionEvent.occurred_at.desc(), PositionEvent.created_at.desc())
+        .limit(20)
+    )
+    derivative_event_rows = await session.execute(
+        select(DerivativePositionEvent)
+        .where(DerivativePositionEvent.stream_id == stream_id)
+        .order_by(
+            DerivativePositionEvent.occurred_at.desc(),
+            DerivativePositionEvent.created_at.desc(),
+        )
+        .limit(20)
+    )
+    spot_history = [
+        {
+            "kind": event.kind,
+            "quantity": str(event.quantity) if event.quantity is not None else None,
+            "price": str(event.price) if event.price is not None else None,
+            "fee": str(event.fee),
+            "occurred_at": event.occurred_at.isoformat(),
+            "note": event.note,
+            "after": event.after_state,
+        }
+        for event in spot_event_rows.scalars().all()
+    ]
+    derivative_history = [
+        {
+            "kind": event.kind,
+            "side": event.side,
+            "quantity_base": str(event.quantity_base)
+            if event.quantity_base is not None
+            else None,
+            "price": str(event.price) if event.price is not None else None,
+            "fee": str(event.fee),
+            "margin_delta": str(event.margin_delta)
+            if event.margin_delta is not None
+            else None,
+            "funding_amount": str(event.funding_amount)
+            if event.funding_amount is not None
+            else None,
+            "occurred_at": event.occurred_at.isoformat(),
+            "note": event.note,
+            "after": event.after_state,
+        }
+        for event in derivative_event_rows.scalars().all()
+    ]
+    position_history = {
+        "note": (
+            "recent fill/adjustment events, newest first; "
+            "use this to avoid repeating already-filled prices"
+        ),
+        "spot_events": spot_history,
+        "derivative_events": derivative_history,
+        "current_spot_quantity": str(
+            ((spot_position or {}).get("state") or {}).get("quantity", "0")
+        ),
+        "current_spot_avg_cost": str(
+            ((spot_position or {}).get("state") or {}).get("avg_cost", "0")
+        ),
+        "current_derivative_quantity_base": str(
+            ((derivative_position or {}).get("state") or {}).get("quantity_base", "0")
+        ),
+        "current_derivative_entry_price": str(
+            ((derivative_position or {}).get("state") or {}).get("entry_price", "0")
+        ),
+    }
+
     context = {
         "stream": {
             "id": str(stream.id),
@@ -497,6 +569,7 @@ async def build_monitor_context(
         "risk_plan": plan,
         "allocation": allocation,
         "daily_plan": daily_plan,
+        "position_history": position_history,
         "recent_decisions": recent_decisions,
         "data_quality": {
             "quote_staleness": quote.staleness,
@@ -544,6 +617,7 @@ async def build_monitor_context(
         risk_plan=plan,
         allocation=allocation,
         daily_plan=daily_plan,
+        position_history=position_history,
         recent_decisions=recent_decisions,
         context=context,
         digest=digest,
@@ -585,6 +659,15 @@ def source_list(ctx: MonitorContext) -> list[dict[str, object]]:
             "tool": "get_allocation",
             "label": "目标仓位与可用资金",
             "as_of": datetime.now(UTC).isoformat(),
+        },
+        {
+            "tool": "get_position_history",
+            "label": "最近成交/加仓/减仓记录",
+            "as_of": ctx.position_history.get("derivative_events", [{}])[0].get("occurred_at")
+            if ctx.position_history.get("derivative_events")
+            else ctx.position_history.get("spot_events", [{}])[0].get("occurred_at")
+            if ctx.position_history.get("spot_events")
+            else None,
         },
     ]
     if ctx.derivatives is not None:

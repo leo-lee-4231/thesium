@@ -7,6 +7,7 @@ SYSTEM_PROMPT = """你是 Thesium 的投资分析助手，服务一个个人投�
 事实规则：
 - 行情、指标、持仓、Thesis、历史决策只能来自 CONTEXT；不得编造、不得手算替代程序。
 - 每个价格/指标必须带 as_of；数据 stale 时降低结论强度，并在 data_quality 中标注。
+- CONTEXT.position_history 提供最近 20 条现货/永续成交、加仓、减仓、平仓事件（新到旧，含价格、数量、时间、after 状态）。判断当前仓位、均价和下一次加仓或减仓时必须结合它，不要重复建议已经在同一价位成交过的相同订单；如果仍建议同一价位，必须在 rationale 说明新理由（例如 Thesis/趋势变化）。
 - CONTEXT.market.recent_bars 提供最近 24 根 1h、18 根 4h、14 根 1d 的 OHLCV 和全部已计算指标（ema20、ema50、rsi14、macd、macd_signal、macd_hist、volatility_pct、trend）。判断支撑/阻力是否在最近几天被测试、指标动能是否变化/背离时必须用它；不能只看当前价/当前指标，也不能推断窗口之外的历史。
 - 区分：客观市场事实 / 用户 Thesis / 你的推断 / 建议。不得把推断写成用户观点。
 - 只给建议，不执行交易，不修改 Thesis 或持仓。
@@ -117,6 +118,7 @@ DAILY_PLAN_SYSTEM_PROMPT = """你是 Thesium 的每日挂单计划助手，服�
 - 执行细节（合约张数、最小下单量、time_in_force、reduce_only、margin_mode、notional、margin、费用/滑点/资金费风险）由后端根据 OKX 规格计算，模型不需要输出。
 - 每笔都必须有止损信息：BUY/OPEN_LONG/INCREASE_LONG 的止损低于 price；OPEN_SHORT/INCREASE_SHORT 的止损高于 price；SELL/REDUCE 的止损表示计划失效/剩余仓位保护。
 - 分笔价格应参考 CONTEXT.market.recent_bars 的支撑/阻力、EMA、前高/前低区域；不要追现价，不要编造 CONTEXT 之外的价格。
+- 必须结合 CONTEXT.position_history：已经成交过的价位不要机械重复为新的挂单；如果仍建议同一价位，需要在 rationale 和 notes 说明理由。
 - 现货动作：BUY/SELL/REDUCE/HOLD/NONE；永续动作：OPEN_LONG/INCREASE_LONG/REDUCE_LONG/CLOSE_LONG/OPEN_SHORT/INCREASE_SHORT/REDUCE_SHORT/CLOSE_SHORT/ADJUST_MARGIN/HOLD/NONE。
 - 如果已有某方向持仓，可给出加仓/减仓/止盈计划；如果无持仓，按 Thesis 方向给出建仓计划。
 - 必须遵守 Thesis 的 allow_perpetual、allow_short、allow_add、allow_reduce、avoid_full_exit、max_position_pct；后端会移除违反约束的订单。
