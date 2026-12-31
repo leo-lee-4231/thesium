@@ -271,6 +271,7 @@ export interface TradeOrder {
   min_size?: string | null
   size_step?: string | null
   tick_size?: string | null
+  estimated_liquidation_price?: string | null
   time_in_force?: string
   reduce_only?: boolean
   post_only?: boolean

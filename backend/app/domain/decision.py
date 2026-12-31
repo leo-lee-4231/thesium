@@ -182,6 +182,7 @@ class TradeOrder(BaseModel):
     min_size: str | None = None
     size_step: str | None = None
     tick_size: str | None = None
+    estimated_liquidation_price: str | None = None
     time_in_force: Literal["GTC", "GTD", "IOC", "FOK"] = "GTC"
     reduce_only: bool = False
     post_only: bool = False
@@ -200,6 +201,7 @@ class TradeOrder(BaseModel):
         "min_size",
         "size_step",
         "tick_size",
+        "estimated_liquidation_price",
         mode="before",
     )
     @classmethod

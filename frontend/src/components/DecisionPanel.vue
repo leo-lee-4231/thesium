@@ -203,6 +203,9 @@ onMounted(() => {
           <div><span>数量</span><strong>{{ fmtQuantity(order.quantity_base) }} BTC</strong></div>
           <div><span>名义仓位</span><strong>{{ fmtNumber(order.notional_usd) }} USDT</strong></div>
           <div v-if="order.market_type === 'PERP'"><span>保证金</span><strong>{{ fmtNumber(order.margin_usd) }} USDT</strong></div>
+          <div v-if="order.estimated_liquidation_price">
+            <span>估算强平价</span><strong>{{ fmtNumber(order.estimated_liquidation_price) }}</strong>
+          </div>
         </div>
 
         <p v-if="order.rationale" class="trade-rationale">{{ order.rationale }}</p>

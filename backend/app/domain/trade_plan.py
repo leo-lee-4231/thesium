@@ -8,6 +8,9 @@ from app.domain.decision import DecisionOutput, StopLossPlan, TradeOrder
 _QTY_QUANT = Decimal("0.00000001")
 _USD_QUANT = Decimal("0.01")
 _PCT_QUANT = Decimal("0.01")
+_MAINTENANCE_MARGIN_RATE = Decimal("0.005")
+_LONG_ACTIONS = {"BUY", "OPEN_LONG", "INCREASE_LONG", "REDUCE_LONG", "CLOSE_LONG"}
+_SHORT_ACTIONS = {"OPEN_SHORT", "INCREASE_SHORT", "REDUCE_SHORT", "CLOSE_SHORT"}
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -317,6 +320,7 @@ def apply_order_plan(
         order.min_size = None
         order.size_step = None
         order.tick_size = None
+        order.estimated_liquidation_price = None
         if order.stop_loss is not None:
             order.stop_loss.risk_amount_usd = None
             order.stop_loss.risk_pct_equity = None
@@ -388,6 +392,43 @@ def apply_order_plan(
             order.margin_mode = "ISOLATED"
         if is_perp and action in {"REDUCE_LONG", "REDUCE_SHORT", "CLOSE_LONG", "CLOSE_SHORT"}:
             order.reduce_only = True
+
+        if (
+            is_perp
+            and leverage is not None
+            and leverage > 0
+            and order.margin_mode == "ISOLATED"
+            and action in _RISK_ACTIONS
+        ):
+            side = "LONG" if action in _LONG_ACTIONS else "SHORT"
+            estimate = price * (
+                Decimal("1") - Decimal("1") / leverage + _MAINTENANCE_MARGIN_RATE
+                if side == "LONG"
+                else Decimal("1") + Decimal("1") / leverage - _MAINTENANCE_MARGIN_RATE
+            )
+            order.estimated_liquidation_price = _fmt(estimate, _QTY_QUANT)
+            if stop is not None and order.stop_loss is not None:
+                invalid = (side == "LONG" and stop <= estimate) or (
+                    side == "SHORT" and stop >= estimate
+                )
+                if invalid:
+                    if side == "LONG":
+                        new_stop = estimate + (price - estimate) * Decimal("0.2")
+                        if new_stop >= price:
+                            new_stop = price * Decimal("0.995")
+                    else:
+                        new_stop = estimate - (estimate - price) * Decimal("0.2")
+                        if new_stop <= price:
+                            new_stop = price * Decimal("1.005")
+                    old_stop = stop
+                    stop = new_stop
+                    distance = abs(price - stop) if stop > 0 else None
+                    order.stop_loss.price = _fmt(stop, _QTY_QUANT)
+                    order.stop_loss.source = "DERIVED"
+                    order.stop_loss.warnings.append(
+                        f"建议止损 {_fmt(old_stop, _QTY_QUANT)} 位于估算强平价 "
+                        f"{_fmt(estimate, _QTY_QUANT)} 之外，已调整为 {_fmt(stop, _QTY_QUANT)}"
+                    )
 
         notional, margin = _order_amounts(quantity, price, is_perp, leverage)
         consumes_capital = (

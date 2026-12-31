@@ -304,7 +304,7 @@ def test_max_position_pct_caps_split_targets() -> None:
     assert any("max_position_pct" in warning for warning in allocation["warnings"])
 
 
-def test_order_plan_warns_when_stop_loss_exceeds_isolated_margin() -> None:
+def test_order_plan_moves_stop_above_estimated_liquidation() -> None:
     order = TradeOrder(
         market_type="PERP",
         action="INCREASE_LONG",
@@ -320,5 +320,10 @@ def test_order_plan_warns_when_stop_loss_exceeds_isolated_margin() -> None:
         allocation={"remaining_capital_usd": "10000", "perp_remaining_capital_usd": "10000"},
     )
     assert order.margin_usd is not None
+    assert order.estimated_liquidation_price is not None
     assert order.stop_loss is not None
-    assert any("逐仓保证金" in warning for warning in order.stop_loss.warnings)
+    assert order.stop_loss.price is not None
+    assert float(order.stop_loss.price) > float(order.estimated_liquidation_price)
+    assert float(order.stop_loss.price) < 48300
+    assert any("估算强平价" in warning for warning in order.stop_loss.warnings)
+    assert not any("逐仓保证金" in warning for warning in order.stop_loss.warnings)

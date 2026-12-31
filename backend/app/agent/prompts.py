@@ -31,6 +31,9 @@ Thesis 规则：
   - Thesis 明确给出 long_stop_loss_price / short_stop_loss_price / risk.stop_loss_price → source=USER；
   - 否则基于 CONTEXT 里的技术结构推导 → source=DERIVED，并在 rationale 或 stop_loss.warnings 写明依据；
   - 不得使用 CONTEXT 之外的价格、指标或凭空数字。
+  - 永续开/加仓的止损必须可执行：多头止损高于估算强平价，空头止损低于估算强平价。
+    估算强平价（逐仓、0.5% 维持保证金、忽略手续费）：多头 price*(1 - 1/leverage + 0.005)，空头 price*(1 + 1/leverage - 0.005)。
+    后端会估算强平价并把穿过强平价的止损调整到强平价内侧；请尽量直接给强平价与入场价之间的技术止损。
 - BUY/OPEN_LONG/INCREASE_LONG 的 stop_loss 必须低于 price；OPEN_SHORT/INCREASE_SHORT 的 stop_loss 必须高于 price。
   现货 SELL/REDUCE、永续 REDUCE/CLOSE 也用 stop_loss 表示计划失效/剩余仓位保护，缺少时标注不完整。
 - max_drawdown_pct / max_risk_per_trade_pct / risk_budget_usd 现在只作为可选的风险记录，不参与下单硬限制；
@@ -117,6 +120,7 @@ DAILY_PLAN_SYSTEM_PROMPT = """你是 Thesium 的每日挂单计划助手，服�
 - 每条 order 必须有：market_type, action, order_type=LIMIT, price, quantity_base（具体 BTC 数量，不要用 weight_pct/百分比替代数量）, stop_loss{price, source(USER|DERIVED), warnings}, rationale；永续开/加仓还要 leverage（不超过 derivative_intent.max_leverage）。
 - 执行细节（合约张数、最小下单量、time_in_force、reduce_only、margin_mode、notional、margin、费用/滑点/资金费风险）由后端根据 OKX 规格计算，模型不需要输出。
 - 每笔都必须有止损信息：BUY/OPEN_LONG/INCREASE_LONG 的止损低于 price；OPEN_SHORT/INCREASE_SHORT 的止损高于 price；SELL/REDUCE 的止损表示计划失效/剩余仓位保护。
+- 永续开/加仓的止损必须位于入场价与估算强平价之间（多头 > 强平价，空头 < 强平价）；后端会估算强平价并调整穿仓止损。
 - 分笔价格应参考 CONTEXT.market.recent_bars 的支撑/阻力、EMA、前高/前低区域；不要追现价，不要编造 CONTEXT 之外的价格。
 - 必须结合 CONTEXT.position_history：已经成交过的价位不要机械重复为新的挂单；如果仍建议同一价位，需要在 rationale 和 notes 说明理由。
 - 现货动作：BUY/SELL/REDUCE/HOLD/NONE；永续动作：OPEN_LONG/INCREASE_LONG/REDUCE_LONG/CLOSE_LONG/OPEN_SHORT/INCREASE_SHORT/REDUCE_SHORT/CLOSE_SHORT/ADJUST_MARGIN/HOLD/NONE。

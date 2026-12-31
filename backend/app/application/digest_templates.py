@@ -284,6 +284,10 @@ def _order_lines(plan: dict[str, Any] | None) -> list[str]:
             parts.append(f"保证金 {_fmt(order.get('margin_usd'))} USDT")
         if order.get("leverage") is not None:
             parts.append(f"杠杆 {_fmt(order.get('leverage'), 2)}x")
+        if order.get("estimated_liquidation_price") is not None:
+            parts.append(
+                f"估算强平价 {_fmt(order.get('estimated_liquidation_price'))}"
+            )
         stop = order.get("stop_loss") or {}
         if stop.get("price") is not None:
             parts.append(
