@@ -190,6 +190,39 @@ class AgentRuntime:
                         missing = "市场异动但模型未给出具体操作订单；请人工评估止损/减仓/加仓"
                         if missing not in output.data_quality.warnings:
                             output.data_quality.warnings.append(missing)
+            progress = (context.get("thesis_progress") or {}) if context else {}
+            has_position = bool(
+                ctx.allocation.get("has_spot_position")
+                or ctx.allocation.get("has_perp_position")
+            )
+            if progress.get("target_reached") and has_position:
+                nearest = progress.get("nearest_target") or {}
+                target_label = (
+                    nearest.get("target_price")
+                    or progress.get("take_profit_price")
+                    or "Thesis 目标价"
+                )
+                target_summary = f"Thesis 目标价已触及（{target_label}）"
+                output.data_quality.thesis_target_reached = True
+                output.data_quality.thesis_target_summary = target_summary
+                if output.priority not in {"HIGH", "URGENT"}:
+                    output.priority = "HIGH"
+                if target_summary not in output.data_quality.warnings:
+                    output.data_quality.warnings.append(target_summary)
+                exit_actions = {
+                    "SELL",
+                    "REDUCE",
+                    "CLOSE_LONG",
+                    "CLOSE_SHORT",
+                    "REDUCE_LONG",
+                    "REDUCE_SHORT",
+                }
+                if not any(order.action in exit_actions for order in output.orders):
+                    missing_exit = (
+                        "Thesis 目标已触及但模型未给出卖出/减仓订单；请人工评估止盈"
+                    )
+                    if missing_exit not in output.data_quality.warnings:
+                        output.data_quality.warnings.append(missing_exit)
             warnings = apply_trade_plan(
                 output,
                 thesis_content,
@@ -332,6 +365,18 @@ class AgentRuntime:
                     warning = f"市场异动：{movement.get('summary')}"
                     if warning not in plan.warnings:
                         plan.warnings.append(warning)
+            progress = (context.get("thesis_progress") or {}) if context else {}
+            has_position = bool(
+                ctx.allocation.get("has_spot_position")
+                or ctx.allocation.get("has_perp_position")
+            )
+            if progress.get("target_reached") and has_position:
+                plan.data_quality.thesis_target_reached = True
+                target_warning = (
+                    "Thesis 目标价已触及：今日应优先评估卖出/减仓/平仓，而不是继续加仓"
+                )
+                if target_warning not in plan.warnings:
+                    plan.warnings.append(target_warning)
             constraint_warnings = filter_orders_by_thesis(
                 plan.orders,
                 thesis_content,

@@ -165,6 +165,9 @@ def _facts(decision: InvestmentDecision) -> DecisionFacts:
         market_move_alert=bool(movement.get("alert")),
         market_move_severity=str(movement.get("severity") or "") or None,
         market_move_direction=str(movement.get("direction") or "") or None,
+        thesis_target_reached=bool(
+            (decision.data_quality or {}).get("thesis_target_reached")
+        ),
     )
 
 

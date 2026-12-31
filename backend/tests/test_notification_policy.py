@@ -303,3 +303,31 @@ def test_market_move_alert_bypasses_quiet_hours() -> None:
     )
     assert result.notify is True
     assert "N6" in result.triggered_rules
+
+
+def test_thesis_target_reached_transition_notifies() -> None:
+    result = evaluate_facts(
+        facts(decision="HOLD", priority="NORMAL", thesis_target_reached=True),
+        previous=facts(decision="HOLD", priority="NORMAL", thesis_target_reached=False),
+    )
+    assert result.notify is True
+    assert "N7" in result.triggered_rules
+    assert result.priority == "HIGH"
+
+
+def test_thesis_target_already_reached_does_not_repeat() -> None:
+    recent = [
+        NotificationHistoryItem(
+            dedupe_key="old",
+            decision="HOLD",
+            alignment="ALIGNED",
+            priority="HIGH",
+            created_at=datetime(2026, 11, 15, 10, 0, tzinfo=UTC),
+        )
+    ]
+    result = evaluate_facts(
+        facts(decision="HOLD", priority="HIGH", thesis_target_reached=True),
+        previous=facts(decision="HOLD", priority="HIGH", thesis_target_reached=True),
+        recent=recent,
+    )
+    assert result.notify is False
