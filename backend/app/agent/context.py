@@ -96,6 +96,177 @@ def quote_dict(quote: Any) -> dict[str, object]:
     }
 
 
+_MOVE_THRESHOLDS = {
+    "1h": Decimal("3"),
+    "4h": Decimal("6"),
+    "24h": Decimal("10"),
+}
+_MOVE_SEVERE = {
+    "1h": Decimal("5"),
+    "4h": Decimal("10"),
+    "24h": Decimal("15"),
+}
+
+
+def _bar_change_pct(bars: list[dict[str, object]]) -> Decimal | None:
+    if len(bars) < 2:
+        return None
+    previous = _decimal(bars[-2].get("close"))
+    latest = _decimal(bars[-1].get("close"))
+    if previous is None or latest is None or previous <= 0:
+        return None
+    return (latest - previous) / previous * Decimal("100")
+
+
+def market_movement(
+    quote: Any, recent_bars: dict[str, list[dict[str, object]]]
+) -> dict[str, object]:
+    """Deterministic large-move detection from recent closes and 24h change."""
+    changes = {
+        "1h": _bar_change_pct(recent_bars.get("1h") or []),
+        "4h": _bar_change_pct(recent_bars.get("4h") or []),
+        "24h": _decimal(quote.change_24h_pct)
+        or _bar_change_pct(recent_bars.get("1d") or []),
+    }
+    triggered: list[dict[str, object]] = []
+    directions: set[str] = set()
+    severe = False
+    for timeframe, change in changes.items():
+        if change is None:
+            continue
+        threshold = _MOVE_THRESHOLDS[timeframe]
+        if abs(change) >= threshold:
+            direction = "UP" if change > 0 else "DOWN"
+            directions.add(direction)
+            triggered.append(
+                {
+                    "timeframe": timeframe,
+                    "change_pct": str(change.quantize(Decimal("0.01"))),
+                    "direction": direction,
+                }
+            )
+        if abs(change) >= _MOVE_SEVERE[timeframe]:
+            severe = True
+    direction = None
+    if len(directions) == 1:
+        direction = next(iter(directions))
+    elif len(directions) > 1:
+        direction = "MIXED"
+    severity = "URGENT" if triggered and severe else ("HIGH" if triggered else None)
+    change_text = "；".join(
+        f"{name} {change:+.2f}%" for name, change in changes.items() if change is not None
+    ) or "暂无异动数据"
+    if triggered:
+        label = {"UP": "大涨", "DOWN": "大跌", "MIXED": "剧烈波动"}.get(
+            str(direction), "市场异动"
+        )
+        summary = f"检测到{label}：{change_text}"
+    else:
+        summary = f"未达到异动阈值：{change_text}"
+    price = _decimal(quote.price)
+    high = _decimal(quote.high_24h)
+    low = _decimal(quote.low_24h)
+    return {
+        "alert": bool(triggered),
+        "severity": severity,
+        "direction": direction,
+        "summary": summary,
+        "changes": {
+            name: (str(change.quantize(Decimal("0.01"))) if change is not None else None)
+            for name, change in changes.items()
+        },
+        "thresholds_pct": {name: str(value) for name, value in _MOVE_THRESHOLDS.items()},
+        "triggered": triggered,
+        "price": str(price) if price is not None else None,
+        "from_high_24h_pct": str((price - high) / high * Decimal("100"))
+        if price is not None and high is not None and high > 0
+        else None,
+        "from_low_24h_pct": str((price - low) / low * Decimal("100"))
+        if price is not None and low is not None and low > 0
+        else None,
+    }
+
+
+def thesis_progress(
+    thesis: InvestmentThesis | None,
+    quote_price: object,
+    position_side: str | None = None,
+) -> dict[str, object] | None:
+    if thesis is None:
+        return None
+    price = _decimal(quote_price)
+    content = thesis.structured_content or {}
+    scenario_rows: list[dict[str, object]] = []
+    for scenario in content.get("scenarios") or []:
+        if not isinstance(scenario, dict):
+            continue
+        target = _decimal(scenario.get("target_price"))
+        if target is None:
+            continue
+        direction = str(scenario.get("direction") or "").upper()
+        distance: Decimal | None = None
+        reached: bool | None = None
+        if price is not None and price > 0:
+            distance = (target - price) / price * Decimal("100")
+            reached = (
+                price >= target if direction == "UP" else price <= target
+                if direction == "DOWN"
+                else None
+            )
+        scenario_rows.append(
+            {
+                "id": scenario.get("id"),
+                "direction": direction,
+                "target_price": str(target),
+                "distance_pct": str(distance.quantize(Decimal("0.01")))
+                if distance is not None
+                else None,
+                "reached": reached,
+                "time_horizon": scenario.get("time_horizon"),
+                "description": scenario.get("description"),
+            }
+        )
+    side = position_side or None
+    if side == "SHORT":
+        relevant = [row for row in scenario_rows if row.get("direction") == "DOWN"]
+    elif side == "LONG":
+        relevant = [row for row in scenario_rows if row.get("direction") == "UP"]
+    else:
+        relevant = scenario_rows
+    if not relevant:
+        relevant = scenario_rows
+    nearest = None
+    if relevant:
+        with_distance = [
+            row for row in relevant if row.get("distance_pct") not in (None, "")
+        ]
+        if with_distance:
+            nearest = min(
+                with_distance,
+                key=lambda row: abs(Decimal(str(row["distance_pct"]))),
+            )
+    risk = content.get("risk") or {}
+    take_profit = _decimal(risk.get("take_profit_price"))
+    take_profit_reached = None
+    if take_profit is not None and price is not None:
+        take_profit_reached = (
+            price <= take_profit if side == "SHORT" else price >= take_profit
+        )
+    target_reached = any(row.get("reached") is True for row in relevant) or bool(
+        take_profit_reached
+    )
+    return {
+        "position_side": side,
+        "current_price": str(price) if price is not None else None,
+        "targets": scenario_rows,
+        "nearest_target": nearest,
+        "target_reached": target_reached,
+        "take_profit_price": str(take_profit) if take_profit is not None else None,
+        "take_profit_reached": take_profit_reached,
+        "note": "target_reached=true means take-profit/sell review is due; do not keep adding",
+    }
+
+
 def candle_dict(candle: Any) -> dict[str, object]:
     return {
         "open_time": candle.open_time.isoformat(),
@@ -427,6 +598,7 @@ async def build_monitor_context(
         )
         recent_bars[timeframe.value] = recent_bar_payload(bars, indicators_for_bars, limit)
 
+    movement = market_movement(quote, recent_bars)
     instrument_specs: dict[str, dict[str, object]] = {}
     for market_type in ("SPOT", "SWAP"):
         try:
@@ -446,6 +618,12 @@ async def build_monitor_context(
     portfolio = PortfolioService(session)
     spot_position = await portfolio.spot(stream_id, quote.price)
     derivative_position = await portfolio.derivative(stream_id, perp_mark)
+    position_side = None
+    if derivative_position is not None:
+        position_side = ((derivative_position or {}).get("state") or {}).get("side")
+    elif (_decimal(((spot_position or {}).get("state") or {}).get("quantity")) or Decimal("0")) > 0:
+        position_side = "LONG"
+    progress = thesis_progress(thesis, quote.price, position_side)
     plan = None
     allocation = allocation_summary(thesis, spot_position, derivative_position, plan)
     daily_plan_bundle = await DailyPlanService(session).latest(stream_id)
@@ -559,6 +737,7 @@ async def build_monitor_context(
             "quote": quote_dict(quote),
             "indicators": indicators,
             "recent_bars": recent_bars,
+            "movement": movement,
             "instrument_specs": instrument_specs,
             "derivatives": derivatives_dict(derivatives) if derivatives else None,
         },
@@ -569,6 +748,7 @@ async def build_monitor_context(
         "risk_plan": plan,
         "allocation": allocation,
         "daily_plan": daily_plan,
+        "thesis_progress": progress,
         "position_history": position_history,
         "recent_decisions": recent_decisions,
         "data_quality": {

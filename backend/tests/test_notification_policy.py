@@ -272,3 +272,34 @@ def test_incomplete_trade_plan_still_notifies_on_change() -> None:
     )
     result = evaluate_facts(current, previous=facts(decision="HOLD"))
     assert result.notify is True
+
+
+def test_market_move_alert_notifies_even_without_other_changes() -> None:
+    result = evaluate_facts(
+        facts(
+            decision="HOLD",
+            priority="NORMAL",
+            market_move_alert=True,
+            market_move_severity="HIGH",
+            market_move_direction="DOWN",
+        )
+    )
+    assert result.notify is True
+    assert "N6" in result.triggered_rules
+    assert result.priority == "HIGH"
+
+
+def test_market_move_alert_bypasses_quiet_hours() -> None:
+    late = datetime(2026, 11, 15, 15, 30, tzinfo=UTC)  # 23:30 Asia/Shanghai
+    result = evaluate_facts(
+        facts(
+            decision="HOLD",
+            priority="NORMAL",
+            market_move_alert=True,
+            market_move_severity="HIGH",
+            market_move_direction="DOWN",
+        ),
+        now=late,
+    )
+    assert result.notify is True
+    assert "N6" in result.triggered_rules

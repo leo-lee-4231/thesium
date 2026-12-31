@@ -3,7 +3,13 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
-from app.agent.context import candle_dict, recent_bar_payload, thesis_dict
+from app.agent.context import (
+    candle_dict,
+    market_movement,
+    recent_bar_payload,
+    thesis_dict,
+    thesis_progress,
+)
 from app.infrastructure.market.base import Candle
 
 
@@ -85,3 +91,62 @@ def test_thesis_dict_strips_risk_budget_fields() -> None:
     assert "max_risk_per_trade_pct" not in risk
     assert "risk_budget_usd" not in risk
     assert risk["account_equity_usd"] == "1000"
+
+
+def test_market_movement_detects_large_move() -> None:
+    quote = SimpleNamespace(
+        price=Decimal("52000"),
+        change_24h_pct=Decimal("1"),
+        high_24h=Decimal("53000"),
+        low_24h=Decimal("50000"),
+    )
+    bars = {
+        "1h": [{"close": "50000"}, {"close": "52000"}],
+        "4h": [{"close": "51000"}, {"close": "52000"}],
+        "1d": [{"close": "51500"}, {"close": "52000"}],
+    }
+    movement = market_movement(quote, bars)
+    assert movement["alert"] is True
+    assert movement["direction"] == "UP"
+    assert movement["severity"] == "HIGH"
+    assert any(item["timeframe"] == "1h" for item in movement["triggered"])
+
+
+def test_market_movement_flags_severe_move_as_urgent() -> None:
+    quote = SimpleNamespace(
+        price=Decimal("47000"),
+        change_24h_pct=None,
+        high_24h=Decimal("50000"),
+        low_24h=Decimal("46000"),
+    )
+    bars = {
+        "1h": [{"close": "50000"}, {"close": "47000"}],
+        "4h": [{"close": "52000"}, {"close": "47000"}],
+        "1d": [{"close": "48000"}, {"close": "47000"}],
+    }
+    movement = market_movement(quote, bars)
+    assert movement["alert"] is True
+    assert movement["direction"] == "DOWN"
+    assert movement["severity"] == "URGENT"
+
+
+def test_thesis_progress_reports_target_distance_and_reached() -> None:
+    thesis = SimpleNamespace(
+        structured_content={
+            "scenarios": [
+                {"id": "base", "direction": "UP", "target_price": "55000"},
+                {"id": "bear", "direction": "DOWN", "target_price": "50000"},
+            ],
+            "risk": {"take_profit_price": "56000"},
+        }
+    )
+    progress = thesis_progress(thesis, Decimal("52000"), "LONG")  # type: ignore[arg-type]
+    assert progress is not None
+    assert progress["target_reached"] is False
+    assert progress["nearest_target"]["target_price"] == "55000"
+    assert progress["nearest_target"]["distance_pct"] == "5.77"
+
+    reached = thesis_progress(thesis, Decimal("56000"), "LONG")  # type: ignore[arg-type]
+    assert reached is not None
+    assert reached["target_reached"] is True
+    assert reached["take_profit_reached"] is True

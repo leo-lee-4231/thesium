@@ -171,6 +171,25 @@ class AgentRuntime:
             )
             if errors:
                 raise AgentError("SCHEMA_INVALID", "; ".join(errors), run.id)
+            movement = (context.get("market") or {}).get("movement") or {}
+            if movement:
+                output.data_quality.market_movement = movement
+                if movement.get("alert"):
+                    severity = movement.get("severity")
+                    if severity == "URGENT":
+                        output.priority = "URGENT"
+                    elif output.priority not in {"HIGH", "URGENT"}:
+                        output.priority = "HIGH"
+                    warning = f"市场异动：{movement.get('summary')}"
+                    if warning not in output.data_quality.warnings:
+                        output.data_quality.warnings.append(warning)
+                    actionable = any(
+                        order.action not in {"HOLD", "NONE"} for order in output.orders
+                    )
+                    if not actionable:
+                        missing = "市场异动但模型未给出具体操作订单；请人工评估止损/减仓/加仓"
+                        if missing not in output.data_quality.warnings:
+                            output.data_quality.warnings.append(missing)
             warnings = apply_trade_plan(
                 output,
                 thesis_content,
@@ -306,6 +325,13 @@ class AgentRuntime:
                 allowed_market_types=allowed_market_types,
                 thesis_content=thesis_content,
             )
+            movement = (context.get("market") or {}).get("movement") or {}
+            if movement:
+                plan.data_quality.market_movement = movement
+                if movement.get("alert"):
+                    warning = f"市场异动：{movement.get('summary')}"
+                    if warning not in plan.warnings:
+                        plan.warnings.append(warning)
             constraint_warnings = filter_orders_by_thesis(
                 plan.orders,
                 thesis_content,

@@ -107,10 +107,11 @@ def _actionable_plan(decision: InvestmentDecision) -> str | None:
     ).hexdigest()
 
 
-def _first_perp_action(decision: InvestmentDecision) -> str | None:
+def _first_action(decision: InvestmentDecision) -> str | None:
     for order in decision.orders or []:
-        if order.get("market_type") == "PERP" and order.get("action") not in {"NONE", "HOLD"}:
-            return order.get("action")
+        action = order.get("action")
+        if action not in {None, "NONE", "HOLD"}:
+            return action
     return (decision.derivative_recommendation or {}).get("action")
 
 
@@ -137,6 +138,7 @@ def _plan_incomplete(decision: InvestmentDecision) -> bool:
 
 
 def _facts(decision: InvestmentDecision) -> DecisionFacts:
+    movement = (decision.data_quality or {}).get("market_movement") or {}
     thresholds: list[str] = []
     triggered: list[str] = []
     for item in decision.invalidation_conditions or []:
@@ -155,11 +157,14 @@ def _facts(decision: InvestmentDecision) -> DecisionFacts:
         position_assessment=(decision.position_impact or {}).get(
             "assessment", "NO_POSITION"
         ),
-        derivative_action=_first_perp_action(decision),
+        derivative_action=_first_action(decision),
         invalidation_thresholds=tuple(thresholds),
         triggered_invalidations=tuple(triggered),
         actionable_key=_actionable_plan(decision),
         plan_incomplete=_plan_incomplete(decision),
+        market_move_alert=bool(movement.get("alert")),
+        market_move_severity=str(movement.get("severity") or "") or None,
+        market_move_direction=str(movement.get("direction") or "") or None,
     )
 
 

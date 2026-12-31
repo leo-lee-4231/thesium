@@ -81,6 +81,8 @@ def _order_lines(decision: InvestmentDecision) -> list[str]:
             parts.append(f"保证金 {order.get('margin_usd')} USDT")
         if order.get("leverage") is not None:
             parts.append(f"杠杆 {order.get('leverage')}x")
+        if order.get("estimated_liquidation_price") is not None:
+            parts.append(f"估算强平价 {order.get('estimated_liquidation_price')}")
         stop = order.get("stop_loss") or {}
         if stop.get("price") is not None:
             parts.append(
@@ -205,6 +207,8 @@ def build_notification(
     quality = decision.data_quality or {}
     alignment = decision.thesis_alignment or {}
     missing = [str(item) for item in (quality.get("missing") or [])]
+    quality_warnings = [str(item) for item in (quality.get("warnings") or [])]
+    movement = quality.get("market_movement") or {}
 
     text_lines = [
         f"{label}：{decision.summary}",
@@ -213,12 +217,16 @@ def build_notification(
         f"{_fmt_confidence(decision.confidence)}（模型自评，非胜率）",
         f"与 Thesis 的关系：{alignment.get('status', 'UNKNOWN')}",
     ]
+    if movement.get("alert"):
+        text_lines.append(f"市场异动：{movement.get('summary', '检测到价格异动')}")
     if missing:
         text_lines.append(
             "计划不完整："
             + ", ".join(missing)
             + "。以下建议仅供观察，不建议直接执行；等待下一轮补全。"
         )
+    if quality_warnings:
+        text_lines.extend(["", "系统提醒：", *[f"- {warning}" for warning in quality_warnings]])
     if alignment.get("explanation"):
         text_lines.append(str(alignment["explanation"]))
     text_lines.extend(["", "支持证据：", *(_evidence_lines(decision.evidence_for) or ["- 无"]),
@@ -274,9 +282,22 @@ def build_notification(
         if missing
         else ""
     )
+    movement_html = (
+        f'<p style="color:#b45309"><strong>市场异动：</strong>{esc(movement.get("summary"))}</p>'
+        if movement.get("alert")
+        else ""
+    )
+    warnings_html = (
+        '<h3>系统提醒</h3><ul>'
+        + "".join(f"<li>{esc(warning)}</li>" for warning in quality_warnings)
+        + "</ul>"
+        if quality_warnings
+        else ""
+    )
     body_html = f"""<!doctype html>
 <html lang="zh-CN"><body style="font-family:system-ui,sans-serif;line-height:1.7;color:#1f2937">
 <h2 style="margin:0 0 8px">{esc(label)}</h2>
+{movement_html}
 <p style="font-size:16px">{esc(decision.summary)}</p>
 <p style="color:#6b7280">Decision：{esc(decision.decision)} · 优先级 {esc(priority)} ·
 置信度 {esc(_fmt_confidence(decision.confidence))}（模型自评，非胜率）</p>
@@ -286,6 +307,7 @@ def build_notification(
 <h3>反面证据</h3><ul>{against_html}</ul>
 <h3>持仓影响</h3><p>{esc(_impact_line(decision))}</p>
 {missing_html}
+{warnings_html}
 {('<h3>建议订单</h3><ul>' + order_html + '</ul>') if order_lines else ''}
 {('<h3>现货建议</h3><ul>' + spot_html + '</ul>') if spot else ''}
 {('<h3>合约建议</h3><ul>' + derivative_html + '</ul>') if derivative else ''}
