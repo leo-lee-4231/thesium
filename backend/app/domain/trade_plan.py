@@ -475,6 +475,20 @@ def apply_order_plan(
                 cost_note = "risk_amount includes estimated fees/slippage/funding"
                 if cost_note not in order.stop_loss.warnings:
                     order.stop_loss.warnings.append(cost_note)
+                if (
+                    is_perp
+                    and order.margin_mode == "ISOLATED"
+                    and margin is not None
+                    and total_risk > margin
+                ):
+                    margin_warning = (
+                        f"按止损价计算亏损 {_fmt(total_risk, _USD_QUANT)} USDT "
+                        f"高于逐仓保证金 {_fmt(margin, _USD_QUANT)} USDT；"
+                        f"{_fmt(leverage or Decimal('0'), _PCT_QUANT)}x 逐仓下价格通常会先强平，"
+                        "实际最大亏损接近保证金（不含费用/滑点）。"
+                    )
+                    if margin_warning not in order.stop_loss.warnings:
+                        order.stop_loss.warnings.append(margin_warning)
 
     return warnings
 

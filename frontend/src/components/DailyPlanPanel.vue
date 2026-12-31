@@ -86,7 +86,7 @@ function plainAction(order: TradeOrder): string {
   }
   if (order.stop_loss?.price) {
     parts.push(
-      `成交后止损 ${fmtNumber(order.stop_loss.price)}，最多亏约 ${fmtNumber(order.stop_loss.risk_amount_usd)} USDT`,
+      `成交后止损 ${fmtNumber(order.stop_loss.price)}，按止损价亏损约 ${fmtNumber(order.stop_loss.risk_amount_usd)} USDT`,
     )
   }
   if (order.take_profit_price) parts.push(`目标 ${fmtNumber(order.take_profit_price)}`)
@@ -346,7 +346,7 @@ onUnmounted(() => {
           </div>
           <div><span>目标</span><strong>{{ fmtNumber(order.take_profit_price) }}</strong></div>
           <div>
-            <span>最多亏损</span>
+            <span>按止损价亏损</span>
             <strong>
               {{ fmtNumber(order.stop_loss?.risk_amount_usd) }} USDT
               <small v-if="order.stop_loss?.risk_pct_equity">{{ order.stop_loss.risk_pct_equity }}%</small>

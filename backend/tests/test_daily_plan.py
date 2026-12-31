@@ -302,3 +302,23 @@ def test_max_position_pct_caps_split_targets() -> None:
     assert allocation["spot_target_pct"] == "25.0"
     assert allocation["perp_target_margin_pct"] == "25.0"
     assert any("max_position_pct" in warning for warning in allocation["warnings"])
+
+
+def test_order_plan_warns_when_stop_loss_exceeds_isolated_margin() -> None:
+    order = TradeOrder(
+        market_type="PERP",
+        action="INCREASE_LONG",
+        order_type="LIMIT",
+        price="48300",
+        quantity_base="0.05",
+        leverage="5",
+        stop_loss={"price": "30000", "source": "DERIVED"},
+    )
+    apply_order_plan(
+        [order],
+        thesis().structured_content,
+        allocation={"remaining_capital_usd": "10000", "perp_remaining_capital_usd": "10000"},
+    )
+    assert order.margin_usd is not None
+    assert order.stop_loss is not None
+    assert any("逐仓保证金" in warning for warning in order.stop_loss.warnings)

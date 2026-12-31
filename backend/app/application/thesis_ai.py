@@ -34,7 +34,7 @@ scenario.direction 用 UP/DOWN/RANGE；scenario.time_horizon 用 SHORT_TERM/MEDI
 - “看多/看涨/做多” → market_outlook 的 BULLISH； “看空/看跌/做空” → BEARISH；“震荡/不确定” → RANGE/UNCERTAIN。
 - “目标价/看到/涨到/跌到” → scenarios[].target_price； “短期/几天/几周/几个月” → scenario.time_horizon。
 - “支撑/压力/阻力/关键位” → key_levels.support / resistance / watch。
-- “最多亏/能承受/回撤不超过” → risk.max_drawdown_pct（如果明确是单笔，才写 max_risk_per_trade_pct）。
+- “最多亏/能承受/回撤不超过”等风险承受描述只写入 notes/open_questions，不要写入 max_drawdown_pct 或 max_risk_per_trade_pct；这些字段不再参与下单限制。
 - “可用本金/我拿/我准备用” → risk.account_equity_usd；“最多用多少保证金” → derivative_intent.max_margin_usd。
 - “全量/几成仓位/先买多少”要区分市场：明确说“买现货/现货几成”才写 position_intent.spot_target_pct；
   明确说“永续保证金几成/用多少保证金做合约”才写 position_intent.perp_target_margin_pct；

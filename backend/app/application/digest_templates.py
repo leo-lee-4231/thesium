@@ -224,7 +224,7 @@ def _plain_action_lines(plan: dict[str, Any] | None) -> list[str]:
         if stop.get("price") is not None:
             line += f"；成交后止损 {_fmt(stop.get('price'))}"
             if stop.get("risk_amount_usd") is not None:
-                line += f"，最多亏约 {_fmt(stop.get('risk_amount_usd'))} USDT"
+                line += f"，按止损价亏损约 {_fmt(stop.get('risk_amount_usd'))} USDT"
         if order.get("take_profit_price") is not None:
             line += f"；目标 {_fmt(order.get('take_profit_price'))}"
         lines.append(line)

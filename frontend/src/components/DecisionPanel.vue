@@ -192,7 +192,7 @@ onMounted(() => {
             <strong>{{ fmtNumber(order.stop_loss?.distance_pct) }}%</strong>
           </div>
           <div>
-            <span>风险预算</span>
+            <span>按止损价亏损</span>
             <strong>
               {{ fmtNumber(order.stop_loss?.risk_amount_usd) }} USDT
               <small v-if="order.stop_loss?.risk_pct_equity">
@@ -257,7 +257,7 @@ onMounted(() => {
             </strong>
           </div>
           <div>
-            <span>风险预算</span>
+            <span>按止损价亏损</span>
             <strong>
               {{ fmtNumber(spot.stop_loss?.risk_amount_usd) }} USDT
               <small v-if="spot.stop_loss?.risk_pct_equity">{{ spot.stop_loss.risk_pct_equity }}%</small>
@@ -308,7 +308,7 @@ onMounted(() => {
             </strong>
           </div>
           <div>
-            <span>风险预算</span>
+            <span>按止损价亏损</span>
             <strong>
               {{ fmtNumber(trade.stop_loss?.risk_amount_usd) }} USDT
               <small v-if="trade.stop_loss?.risk_pct_equity">
