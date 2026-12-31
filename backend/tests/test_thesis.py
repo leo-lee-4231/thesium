@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 
 from app.application.thesis_ai import ThesisAI
-from app.domain.thesis import ThesisContent, build_diff
+from app.domain.thesis import ThesisContent, build_diff, normalize_draft
 
 
 def test_text_only_is_minor() -> None:
@@ -149,3 +149,19 @@ async def test_parse_limits_clarifying_questions() -> None:
     result = await ai.parse("test")
     assert result["clarifying_questions"][0] == "58000 是支撑还是目标？"
     assert len(result["clarifying_questions"]) == 3
+
+
+def test_normalize_draft_preserves_investment_goal_and_cycle_fields() -> None:
+    draft = normalize_draft(
+        {
+            "investment_goal": "周期操作",
+            "cycle_phase": "bull",
+            "cycle_plan": "牛市持有，峰点分批卖出",
+            "cycle_exit_conditions": ["月线跌破长期均线", "周期估值过高"],
+        }
+    )
+    content = ThesisContent.model_validate(draft)
+    assert content.investment_goal == "周期操作"
+    assert content.cycle_phase == "BULL"
+    assert content.cycle_plan == "牛市持有，峰点分批卖出"
+    assert content.cycle_exit_conditions == ["月线跌破长期均线", "周期估值过高"]

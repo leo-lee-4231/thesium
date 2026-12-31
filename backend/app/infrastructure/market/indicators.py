@@ -69,6 +69,28 @@ def macd(
     return macd_line, signal_line, histogram
 
 
+def atr(candles: Sequence[Candle], period: int = 14) -> list[float | None]:
+    """Average True Range; works for any OHLC candle series with high/low/close."""
+    result: list[float | None] = [None] * len(candles)
+    if period <= 0 or len(candles) <= period:
+        return result
+    true_ranges: list[float] = []
+    for index in range(1, len(candles)):
+        high = float(candles[index].high)
+        low = float(candles[index].low)
+        previous_close = float(candles[index - 1].close)
+        true_ranges.append(
+            max(high - low, abs(high - previous_close), abs(low - previous_close))
+        )
+    result[period] = sum(true_ranges[:period]) / period
+    for index in range(period + 1, len(candles)):
+        true_range = true_ranges[index - 1]
+        previous = result[index - 1]
+        assert previous is not None
+        result[index] = (previous * (period - 1) + true_range) / period
+    return result
+
+
 def volatility(values: Sequence[float], period: int = 20) -> list[float | None]:
     result: list[float | None] = [None] * len(values)
     if len(values) <= period:
@@ -112,6 +134,7 @@ def build_indicator_history(
     rsi14 = rsi(closes, 14)
     macd_line, signal_line, histogram = macd(closes)
     vol20 = volatility(closes, 20)
+    atr14 = atr(candles, 14)
 
     rows: list[dict[str, object]] = []
     for index in range(max(0, len(candles) - limit), len(candles)):
@@ -126,6 +149,7 @@ def build_indicator_history(
                 "macd_signal": _round(signal_line[index]),
                 "macd_hist": _round(histogram[index]),
                 "volatility_pct": _round(vol20[index]),
+                "atr14": _round(atr14[index]),
                 "trend": _trend(closes[index], ema20[index], ema50[index]),
             }
         )
@@ -148,6 +172,7 @@ def build_indicator_snapshot(candles: Sequence[Candle]) -> dict[str, object]:
     rsi14 = rsi(closes, 14)
     macd_line, signal_line, histogram = macd(closes)
     vol20 = volatility(closes, 20)
+    atr14 = atr(candles, 14)
 
     last_ema20 = ema20[-1]
     last_ema50 = ema50[-1]
@@ -170,6 +195,7 @@ def build_indicator_snapshot(candles: Sequence[Candle]) -> dict[str, object]:
         "macd_signal": _round(signal_line[-1]),
         "macd_hist": _round(histogram[-1]),
         "volatility_pct": _round(vol20[-1]),
+        "atr14": _round(atr14[-1]),
         "trend": trend,
         "warnings": warnings,
     }

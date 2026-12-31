@@ -76,7 +76,7 @@ def normalize_daily_plan(
                 f"{', '.join(sorted(allowed))}"
             )
             continue
-        if order.order_type != "LIMIT":
+        if order.order_type != "LIMIT" and order.strategy not in {"STOP_LOSS", "EXIT"}:
             order.order_type = "LIMIT"
             warnings.append("daily plan orders are normalized to LIMIT")
         if not order.stop_loss or not order.stop_loss.price:

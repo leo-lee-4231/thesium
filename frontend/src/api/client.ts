@@ -276,6 +276,14 @@ export interface TradeOrder {
   reduce_only?: boolean
   post_only?: boolean
   margin_mode?: 'ISOLATED' | 'CROSS' | null
+  strategy?: string | null
+  trigger?: string | null
+  reference?: string | null
+  reference_price?: string | null
+  zone_low?: string | null
+  zone_high?: string | null
+  size_fraction_pct?: string | null
+  invalidation?: string | null
 }
 
 export interface DailyPlanAllocation {

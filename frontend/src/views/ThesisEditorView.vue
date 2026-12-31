@@ -21,6 +21,12 @@ const versions = ref<ThesisVersion[]>([])
 const originalText = ref('')
 const finalText = ref('')
 const structuredText = ref('{}')
+const goalForm = ref({
+  investment_goal: '',
+  cycle_phase: '',
+  cycle_plan: '',
+  cycle_exit_conditions_text: '',
+})
 const riskForm = ref({
   account_equity_usd: '',
   max_concurrent_positions: '',
@@ -115,7 +121,15 @@ const understanding = computed(() => {
     const constraints = Array.isArray(data.constraints)
       ? data.constraints.map((item) => String(item))
       : []
-    return { outlook, scenarios, levels, constraints }
+    const goal = {
+      investment_goal: String(data.investment_goal ?? ''),
+      cycle_phase: String(data.cycle_phase ?? ''),
+      cycle_plan: String(data.cycle_plan ?? ''),
+      cycle_exit_conditions: Array.isArray(data.cycle_exit_conditions)
+        ? data.cycle_exit_conditions.map((item) => String(item))
+        : [],
+    }
+    return { outlook, scenarios, levels, constraints, goal }
   } catch {
     return null
   }
@@ -185,6 +199,15 @@ function triValue(value: unknown): string {
 }
 
 function syncFormFromStructured(content: Record<string, unknown>): void {
+  const cycleConditions = Array.isArray(content.cycle_exit_conditions)
+    ? (content.cycle_exit_conditions as unknown[]).map((item) => String(item))
+    : []
+  goalForm.value = {
+    investment_goal: textValue(content.investment_goal),
+    cycle_phase: textValue(content.cycle_phase),
+    cycle_plan: textValue(content.cycle_plan),
+    cycle_exit_conditions_text: cycleConditions.join('\n'),
+  }
   const risk = (content.risk as Record<string, unknown> | undefined) ?? {}
   riskForm.value = {
     account_equity_usd: textValue(risk.account_equity_usd),
@@ -293,6 +316,29 @@ function overlayForm(
   onlyNonEmpty = false,
 ): Record<string, unknown> {
   const next = { ...base }
+  const goalText = goalForm.value.investment_goal.trim()
+  if (goalText || !onlyNonEmpty) {
+    if (goalText) next.investment_goal = goalText
+    else delete next.investment_goal
+  }
+  const phase = goalForm.value.cycle_phase.trim()
+  if (phase || !onlyNonEmpty) {
+    if (phase) next.cycle_phase = phase
+    else delete next.cycle_phase
+  }
+  const cyclePlan = goalForm.value.cycle_plan.trim()
+  if (cyclePlan || !onlyNonEmpty) {
+    if (cyclePlan) next.cycle_plan = cyclePlan
+    else delete next.cycle_plan
+  }
+  const exitConditions = goalForm.value.cycle_exit_conditions_text
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (exitConditions.length || !onlyNonEmpty) {
+    if (exitConditions.length) next.cycle_exit_conditions = exitConditions
+    else delete next.cycle_exit_conditions
+  }
   const risk = { ...((next.risk as Record<string, unknown> | undefined) ?? {}) }
   setNumericFields(risk, riskForm.value, onlyNonEmpty)
   next.risk = risk
@@ -534,7 +580,7 @@ onMounted(() => {
       <article class="workflow-step">
         <span class="workflow-index">01</span>
         <strong>用大白话说想法</strong>
-        <p>写下看多还是看空、打算在什么价格买卖、目标收益、周期和约束；不需要懂专业术语。</p>
+        <p>写下你对资产的看法、投资目标和周期思路、参考目标与执行约束；不需要精确预测未来价格，也不需要懂专业术语。</p>
       </article>
       <article class="workflow-step">
         <span class="workflow-index">02</span>
@@ -574,10 +620,10 @@ onMounted(() => {
           <textarea
             v-model="finalText"
             rows="9"
-            placeholder="例如：我看空 BTC 短期，计划反弹到 56,000 附近再考虑做空，目标 50,000；最多能接受账户回撤 10%，最多用 3 倍杠杆，别追现价。"
+            placeholder="例如：我认为 BTC 处于周期低位，计划在熊市/震荡阶段分批积累，牛市持有，周期高位分批卖出；最多用 3 倍杠杆，不要追涨。"
           />
           <small>
-            看多/看空、目标价、周期、止损或失效条件、风险偏好都可以写在这里。右侧表单里的数字优先级更高。
+            看多/看空、投资目标、周期计划、参考目标、失效条件、仓位约束都可以写在这里。右侧表单里的数字优先级更高。
           </small>
         </label>
 
@@ -624,6 +670,49 @@ onMounted(() => {
         <p class="muted source-note">
           这些数字会作为硬约束；AI 整理只负责理解自然语言，不会覆盖你在这里填写的数字。
         </p>
+
+        <h3 class="thesis-section-title">投资目标与周期</h3>
+        <div class="form-grid">
+          <label class="form-field field-span">
+            <span>投资目标</span>
+            <input
+              v-model="goalForm.investment_goal"
+              type="text"
+              placeholder="例如：周期操作（牛熊周期）/ 长期配置 / 波段交易 / 回踩分批建仓"
+            />
+          </label>
+          <label class="form-field">
+            <span>当前周期阶段</span>
+            <select v-model="goalForm.cycle_phase">
+              <option value="">不确定 / 不设置</option>
+              <option value="ACCUMULATION">底部积累</option>
+              <option value="EARLY_BULL">牛市早期</option>
+              <option value="BULL">牛市中期</option>
+              <option value="LATE_BULL">牛市后期</option>
+              <option value="DISTRIBUTION">顶部派发</option>
+              <option value="BEAR">熊市</option>
+              <option value="SIDEWAYS">震荡</option>
+              <option value="UNCERTAIN">不确定</option>
+            </select>
+          </label>
+          <label class="form-field field-span">
+            <span>周期操作计划</span>
+            <textarea
+              v-model="goalForm.cycle_plan"
+              rows="2"
+              placeholder="例如：牛市持有，周期峰值分批卖出，熊市空仓，低点分批买入"
+            />
+          </label>
+          <label class="form-field field-span">
+            <span>周期退出 / 失效条件（每行一条，可选）</span>
+            <textarea
+              v-model="goalForm.cycle_exit_conditions_text"
+              rows="3"
+              placeholder="例如：月线趋势转弱 / 周期指标见顶 / 跌破长期均线"
+            />
+            <small>不记录固定剩余持有月数；周期长度按资产实际牛熊演变，条件变化时再修订 Thesis。</small>
+          </label>
+        </div>
 
         <h3 class="thesis-section-title">资金与风险</h3>
         <div class="form-grid">
@@ -764,6 +853,18 @@ onMounted(() => {
           >
             关键位：支撑 {{ (understanding.levels.support as string[] | undefined)?.join(' / ') || '—' }}
             · 阻力 {{ (understanding.levels.resistance as string[] | undefined)?.join(' / ') || '—' }}
+          </p>
+          <p v-if="understanding.goal.investment_goal" class="muted">
+            投资目标：{{ understanding.goal.investment_goal }}
+            <template v-if="understanding.goal.cycle_phase">
+              · 周期阶段：{{ understanding.goal.cycle_phase }}
+            </template>
+            <template v-if="understanding.goal.cycle_plan">
+              · 周期计划：{{ understanding.goal.cycle_plan }}
+            </template>
+          </p>
+          <p v-if="understanding.goal.cycle_exit_conditions.length" class="muted">
+            周期退出条件：{{ understanding.goal.cycle_exit_conditions.join('；') }}
           </p>
           <p v-if="understanding.constraints.length" class="muted">
             约束：{{ understanding.constraints.join('；') }}

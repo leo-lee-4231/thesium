@@ -7,6 +7,7 @@ from app.agent.context import (
     candle_dict,
     market_movement,
     recent_bar_payload,
+    technical_summary,
     thesis_dict,
     thesis_progress,
 )
@@ -151,3 +152,58 @@ def test_thesis_progress_reports_target_distance_and_reached() -> None:
     assert reached is not None
     assert reached["target_reached"] is True
     assert reached["take_profit_reached"] is True
+
+
+def test_technical_summary_uses_ohlcv_only() -> None:
+    bars = {
+        "1h": [
+            {
+                "high": "101",
+                "low": "99",
+                "volume": "10",
+                "confirmed": True,
+                "atr14": "1.2",
+                "open_time": "t1",
+            },
+            {
+                "high": "105",
+                "low": "100",
+                "volume": "20",
+                "confirmed": True,
+                "atr14": "1.4",
+                "open_time": "t2",
+            },
+            {
+                "high": "110",
+                "low": "96",
+                "volume": "30",
+                "confirmed": True,
+                "atr14": "1.6",
+                "open_time": "t3",
+            },
+            {
+                "high": "102",
+                "low": "97",
+                "volume": "40",
+                "confirmed": True,
+                "atr14": "1.8",
+                "open_time": "t4",
+            },
+            {
+                "high": "104",
+                "low": "99",
+                "volume": "50",
+                "confirmed": True,
+                "atr14": "2.0",
+                "open_time": "t5",
+            },
+        ],
+        "4h": [],
+        "1d": [],
+    }
+    summary = technical_summary(bars)
+    frame = summary["timeframes"]["1h"]
+    assert frame["atr14"] == "2.0"
+    assert frame["volume_ratio"] == "2"
+    assert len(frame["swing_highs"]) >= 1
+    assert "仅使用 OHLCV" in summary["note"]

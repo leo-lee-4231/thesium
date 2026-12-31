@@ -135,6 +135,88 @@ def market_movement(
     }
 
 
+def _volume_ratio(bars: list[dict[str, object]], period: int = 20) -> Decimal | None:
+    if len(bars) < 2:
+        return None
+    current = _decimal(bars[-1].get("volume"))
+    if current is None:
+        return None
+    previous = [
+        value
+        for bar in bars[:-1][-period:]
+        if (value := _decimal(bar.get("volume"))) is not None
+    ]
+    if not previous:
+        return None
+    average = sum(previous) / Decimal(len(previous))
+    if average <= 0:
+        return None
+    return current / average
+
+
+def _swing_points(
+    bars: list[dict[str, object]], lookback: int = 2, max_points: int = 3
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    usable = [bar for bar in bars if bar.get("confirmed", True)] or bars
+    highs: list[dict[str, object]] = []
+    lows: list[dict[str, object]] = []
+    for index in range(lookback, len(usable) - lookback):
+        high = _decimal(usable[index].get("high"))
+        low = _decimal(usable[index].get("low"))
+        if high is None or low is None:
+            continue
+        neighbor_highs = [
+            _decimal(usable[j].get("high"))
+            for j in range(index - lookback, index + lookback + 1)
+            if j != index
+        ]
+        neighbor_lows = [
+            _decimal(usable[j].get("low"))
+            for j in range(index - lookback, index + lookback + 1)
+            if j != index
+        ]
+        if all(value is not None and high > value for value in neighbor_highs):
+            highs.append(
+                {"price": str(high), "open_time": usable[index].get("open_time")}
+            )
+        if all(value is not None and low < value for value in neighbor_lows):
+            lows.append(
+                {"price": str(low), "open_time": usable[index].get("open_time")}
+            )
+    return highs[-max_points:], lows[-max_points:]
+
+
+def technical_summary(recent_bars: dict[str, list[dict[str, object]]]) -> dict[str, object]:
+    """Generic OHLCV-derived context used by the advisor/calculator tools."""
+    timeframes: dict[str, object] = {}
+    for name in ("1h", "4h", "1d"):
+        bars = recent_bars.get(name) or []
+        last = bars[-1] if bars else {}
+        atr = None
+        for bar in reversed(bars):
+            atr = _decimal(bar.get("atr14"))
+            if atr is not None:
+                break
+        highs, lows = _swing_points(bars)
+        timeframes[name] = {
+            "bars": len(bars),
+            "atr14": str(atr) if atr is not None else None,
+            "volume_ratio": str(ratio) if (ratio := _volume_ratio(bars)) is not None else None,
+            "ema20": last.get("ema20"),
+            "ema50": last.get("ema50"),
+            "swing_highs": highs,
+            "swing_lows": lows,
+        }
+    return {
+        "timeframes": timeframes,
+        "note": (
+            "仅使用 OHLCV 计算，适用于不同资产；数据不足时对应字段为空。"
+            "ATR14 用于估算波动和止损距离，volume_ratio 为当前量/前 20 根均量，"
+            "swing 点为近期局部高低点。"
+        ),
+    }
+
+
 def thesis_progress(
     thesis: InvestmentThesis | None,
     quote_price: object,
@@ -246,6 +328,7 @@ def recent_bar_payload(
             "macd_signal",
             "macd_hist",
             "volatility_pct",
+            "atr14",
             "trend",
         ):
             if key in indicator:
@@ -686,6 +769,7 @@ async def build_monitor_context(
             "indicators": indicators,
             "recent_bars": recent_bars,
             "movement": movement,
+            "technical": technical_summary(recent_bars),
             "instrument_specs": instrument_specs,
             "derivatives": derivatives_dict(derivatives) if derivatives else None,
         },

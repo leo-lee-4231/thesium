@@ -213,7 +213,14 @@ def _plain_action_lines(plan: dict[str, Any] | None) -> list[str]:
         action = _order_action_label(order.get("action"))
         price = _fmt(order.get("price"))
         quantity = _fmt(order.get("quantity_base"), 8)
-        line = f"- {index}. {market}{action}：在 {price} 挂限价单，数量 {quantity} BTC"
+        order_type = str(order.get("order_type") or "LIMIT").upper()
+        if order_type == "MARKET":
+            execution = f"按市价在现价附近{action}"
+        elif order_type in {"STOP", "STOP_LIMIT"}:
+            execution = f"设置止损触发单，触发价 {price}"
+        else:
+            execution = f"在 {price} 挂限价单"
+        line = f"- {index}. {market}{action}：{execution}，数量 {quantity} BTC"
         if order.get("notional_usd") is not None:
             line += f"（约 {_fmt(order.get('notional_usd'))} USDT）"
         if order.get("margin_usd") is not None:

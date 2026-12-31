@@ -94,6 +94,7 @@ def test_build_indicator_history_is_aligned_and_has_all_indicators() -> None:
         "macd_signal",
         "macd_hist",
         "volatility_pct",
+        "atr14",
         "trend",
     }
     assert history[-1]["rsi14"] == 100.0

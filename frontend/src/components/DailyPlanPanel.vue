@@ -74,8 +74,15 @@ function marketLabel(order: TradeOrder): string {
 }
 
 function plainAction(order: TradeOrder): string {
+  const orderType = (order.order_type || 'LIMIT').toUpperCase()
+  const execution =
+    orderType === 'MARKET'
+      ? `按市价${actionLabel(order.action)}`
+      : orderType === 'STOP' || orderType === 'STOP_LIMIT'
+        ? `设置止损触发单 ${fmtNumber(order.price)}`
+        : `在 ${fmtNumber(order.price)} 挂限价单`
   const parts = [
-    `${marketLabel(order)}${actionLabel(order.action)}：在 ${fmtNumber(order.price)} 挂限价单，数量 ${fmtNumber(order.quantity_base, 8)} BTC`,
+    `${marketLabel(order)}${actionLabel(order.action)}：${execution}，数量 ${fmtNumber(order.quantity_base, 8)} BTC`,
   ]
   if (order.notional_usd) parts.push(`约 ${fmtNumber(order.notional_usd)} USDT`)
   if (order.market_type === 'PERP' && order.margin_usd) {

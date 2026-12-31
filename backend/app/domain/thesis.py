@@ -4,11 +4,25 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Outlook = Literal["BULLISH", "NEUTRAL", "BEARISH", "UNCERTAIN"]
 Horizon = Literal["DAYS", "WEEKS", "MONTHS", "YEARS"]
+CyclePhase = Literal[
+    "ACCUMULATION",
+    "EARLY_BULL",
+    "BULL",
+    "LATE_BULL",
+    "DISTRIBUTION",
+    "BEAR",
+    "SIDEWAYS",
+    "UNCERTAIN",
+]
 ScenarioDirection = Literal["UP", "DOWN", "RANGE"]
 ScenarioHorizon = Literal["SHORT_TERM", "MEDIUM_TERM", "LONG_TERM"]
 ScenarioStatus = Literal["USER_EXPECTATION", "CONDITIONAL"]
 
 MATERIAL_FIELDS = {
+    "investment_goal",
+    "cycle_phase",
+    "cycle_plan",
+    "cycle_exit_conditions",
     "market_outlook",
     "time_horizon",
     "scenarios",
@@ -91,6 +105,10 @@ class ThesisContent(BaseModel):
     schema_version: str = "1.0"
     thesis_statement: str | None = None
     purpose: str | None = None
+    investment_goal: str | None = None
+    cycle_phase: CyclePhase | None = None
+    cycle_plan: str | None = None
+    cycle_exit_conditions: list[str] = Field(default_factory=list)
     time_horizon: TimeHorizon = Field(default_factory=TimeHorizon)
     market_outlook: MarketOutlook = Field(default_factory=MarketOutlook)
     scenarios: list[Scenario] = Field(default_factory=list)
@@ -123,6 +141,16 @@ def normalized_content(content: ThesisContent) -> dict[str, Any]:
 
 
 def _is_meaningful_material(content: dict[str, Any]) -> bool:
+    if any(
+        content.get(key)
+        for key in (
+            "investment_goal",
+            "cycle_phase",
+            "cycle_plan",
+            "cycle_exit_conditions",
+        )
+    ):
+        return True
     if content.get("scenarios"):
         return True
     if content.get("constraints"):
@@ -199,6 +227,16 @@ def build_diff(
 
 _OUTLOOKS = {"BULLISH", "NEUTRAL", "BEARISH", "UNCERTAIN"}
 _HORIZONS = {"DAYS", "WEEKS", "MONTHS", "YEARS"}
+_CYCLE_PHASES = {
+    "ACCUMULATION",
+    "EARLY_BULL",
+    "BULL",
+    "LATE_BULL",
+    "DISTRIBUTION",
+    "BEAR",
+    "SIDEWAYS",
+    "UNCERTAIN",
+}
 _DIRECTIONS = {"UP", "DOWN", "RANGE"}
 _SCENARIO_HORIZONS = {"SHORT_TERM", "MEDIUM_TERM", "LONG_TERM"}
 _SCENARIO_STATUSES = {"USER_EXPECTATION", "CONDITIONAL"}
@@ -256,9 +294,17 @@ def normalize_draft(draft: Any) -> dict[str, Any]:
     data = {key: value for key, value in draft.items() if key in allowed_top}
     data["schema_version"] = str(data.get("schema_version") or "1.0")
 
-    for key in ("thesis_statement", "purpose", "notes"):
+    for key in ("thesis_statement", "purpose", "notes", "investment_goal", "cycle_plan"):
         if key in data:
             data[key] = _as_str(data.get(key))
+    if "cycle_phase" in data:
+        data["cycle_phase"] = _as_enum(data.get("cycle_phase"), _CYCLE_PHASES)
+    if "cycle_exit_conditions" in data:
+        data["cycle_exit_conditions"] = [
+            str(value)
+            for value in _as_list(data.get("cycle_exit_conditions"))
+            if value not in (None, "")
+        ]
 
     horizon_raw = _as_dict(data.get("time_horizon"))
     horizon = {

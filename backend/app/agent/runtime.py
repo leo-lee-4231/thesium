@@ -18,6 +18,7 @@ from app.agent.prompts import (
 from app.application.llm_provider_service import LLMProviderService
 from app.application.market_service import MarketService
 from app.db.models import AgentRun, InvestmentDecision
+from app.domain.advisor_plan import build_orders_from_intents
 from app.domain.daily_plan import DailyPlanOutput, normalize_daily_plan
 from app.domain.decision import (
     DecisionOutput,
@@ -159,6 +160,12 @@ class AgentRuntime:
             derivative_state = (ctx.derivative_position or {}).get("state") or {}
             thesis_content = (thesis.structured_content or {}) if thesis else {}
             derivative_intent = thesis_content.get("derivative_intent") or {}
+            intent_warnings = build_orders_from_intents(
+                output.orders, context=context, thesis_content=thesis_content
+            )
+            if intent_warnings:
+                output.data_quality.status = "DEGRADED"
+                output.data_quality.warnings.extend(intent_warnings)
             repair = repair_missing_stop(output, thesis_content)
             if repair:
                 logger.warning("decision stop repaired: %s", repair, extra={"run_id": str(run.id)})
@@ -301,6 +308,15 @@ class AgentRuntime:
                 DAILY_PLAN_SYSTEM_PROMPT, daily_plan_user_prompt(context)
             )
             plan = DailyPlanOutput.model_validate(parsed)
+            intent_warnings = build_orders_from_intents(
+                plan.orders, context=context, thesis_content=thesis_content
+            )
+            if intent_warnings:
+                plan.data_quality.status = "DEGRADED"
+                plan.data_quality.warnings.extend(intent_warnings)
+                for warning in intent_warnings:
+                    if warning not in plan.warnings:
+                        plan.warnings.append(warning)
             normalize_daily_plan(
                 plan,
                 allowed_market_types=allowed_market_types,
@@ -332,15 +348,6 @@ class AgentRuntime:
             for warning in warnings:
                 if warning not in plan.warnings:
                     plan.warnings.append(warning)
-            if not ctx.allocation.get("has_spot_position") and not ctx.allocation.get(
-                "has_perp_position"
-            ):
-                markets = {order.market_type for order in plan.orders}
-                missing = {"SPOT", "PERP"} - markets
-                for market in sorted(missing):
-                    plan.warnings.append(
-                        f"no {market} plan suggested while holding no position"
-                    )
         except ValidationError as exc:
             await self._fail_run(run, "SCHEMA_INVALID", str(exc))
             raise AgentError("SCHEMA_INVALID", f"invalid daily plan JSON: {exc}", run.id) from exc

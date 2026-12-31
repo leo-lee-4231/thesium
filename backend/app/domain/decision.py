@@ -187,6 +187,41 @@ class TradeOrder(BaseModel):
     reduce_only: bool = False
     post_only: bool = False
     margin_mode: Literal["ISOLATED", "CROSS"] | None = None
+    strategy: Literal[
+        "PULLBACK_ENTRY",
+        "BREAKOUT_ENTRY",
+        "SCALE_IN",
+        "TREND_FOLLOW",
+        "TAKE_PROFIT",
+        "SCALE_OUT",
+        "STOP_LOSS",
+        "EXIT",
+        "HOLD",
+        "WAIT",
+    ] | None = None
+    trigger: Literal[
+        "PRICE_ZONE",
+        "PRICE_ABOVE",
+        "PRICE_BELOW",
+        "IMMEDIATE",
+        "NONE",
+    ] | None = None
+    reference: Literal[
+        "SUPPORT",
+        "RESISTANCE",
+        "EMA20",
+        "EMA50",
+        "RECENT_LOW",
+        "RECENT_HIGH",
+        "THESIS_TARGET",
+        "ATR",
+        "CURRENT",
+    ] | None = None
+    reference_price: str | None = None
+    zone_low: str | None = None
+    zone_high: str | None = None
+    size_fraction_pct: str | None = None
+    invalidation: str | None = None
 
     @field_validator(
         "price",
@@ -202,6 +237,10 @@ class TradeOrder(BaseModel):
         "size_step",
         "tick_size",
         "estimated_liquidation_price",
+        "reference_price",
+        "zone_low",
+        "zone_high",
+        "size_fraction_pct",
         mode="before",
     )
     @classmethod
@@ -209,7 +248,15 @@ class TradeOrder(BaseModel):
         return _numeric_string(value)
 
     @field_validator(
-        "action", "market_type", "order_type", "time_in_force", "margin_mode", mode="before"
+        "action",
+        "market_type",
+        "order_type",
+        "time_in_force",
+        "margin_mode",
+        "strategy",
+        "trigger",
+        "reference",
+        mode="before",
     )
     @classmethod
     def normalize_enum(cls, value: object) -> object:
@@ -425,10 +472,6 @@ def validate_decision(
             errors.append("data_quality=INSUFFICIENT requires confidence <= 0.5")
         if output.notification_recommendation.notify:
             errors.append("data_quality=INSUFFICIENT cannot notify")
-
-    has_perp_order = any(order.market_type == "PERP" for order in output.orders)
-    if has_derivative and output.derivative_recommendation is None and not has_perp_order:
-        errors.append("derivative_recommendation is required when a perpetual position exists")
 
     long_actions = {"INCREASE_LONG", "REDUCE_LONG", "CLOSE_LONG", "ADJUST_MARGIN"}
     short_actions = {"INCREASE_SHORT", "REDUCE_SHORT", "CLOSE_SHORT", "ADJUST_MARGIN"}
