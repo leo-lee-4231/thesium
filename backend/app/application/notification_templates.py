@@ -208,7 +208,6 @@ def build_notification(
     alignment = decision.thesis_alignment or {}
     missing = [str(item) for item in (quality.get("missing") or [])]
     quality_warnings = [str(item) for item in (quality.get("warnings") or [])]
-    movement = quality.get("market_movement") or {}
 
     text_lines = [
         f"{label}：{decision.summary}",
@@ -217,8 +216,6 @@ def build_notification(
         f"{_fmt_confidence(decision.confidence)}（模型自评，非胜率）",
         f"与 Thesis 的关系：{alignment.get('status', 'UNKNOWN')}",
     ]
-    if movement.get("alert"):
-        text_lines.append(f"市场异动：{movement.get('summary', '检测到价格异动')}")
     if missing:
         text_lines.append(
             "计划不完整："
@@ -282,11 +279,6 @@ def build_notification(
         if missing
         else ""
     )
-    movement_html = (
-        f'<p style="color:#b45309"><strong>市场异动：</strong>{esc(movement.get("summary"))}</p>'
-        if movement.get("alert")
-        else ""
-    )
     warnings_html = (
         '<h3>系统提醒</h3><ul>'
         + "".join(f"<li>{esc(warning)}</li>" for warning in quality_warnings)
@@ -297,7 +289,6 @@ def build_notification(
     body_html = f"""<!doctype html>
 <html lang="zh-CN"><body style="font-family:system-ui,sans-serif;line-height:1.7;color:#1f2937">
 <h2 style="margin:0 0 8px">{esc(label)}</h2>
-{movement_html}
 <p style="font-size:16px">{esc(decision.summary)}</p>
 <p style="color:#6b7280">Decision：{esc(decision.decision)} · 优先级 {esc(priority)} ·
 置信度 {esc(_fmt_confidence(decision.confidence))}（模型自评，非胜率）</p>

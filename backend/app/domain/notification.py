@@ -29,10 +29,6 @@ class DecisionFacts:
     triggered_invalidations: tuple[str, ...] = ()
     actionable_key: str | None = None
     plan_incomplete: bool = False
-    market_move_alert: bool = False
-    market_move_severity: str | None = None
-    market_move_direction: str | None = None
-    thesis_target_reached: bool = False
 
 
 @dataclass(frozen=True)
@@ -56,10 +52,6 @@ class NotificationHistoryItem:
     created_at: datetime
     actionable_key: str | None = None
     plan_incomplete: bool = False
-    market_move_alert: bool = False
-    market_move_severity: str | None = None
-    market_move_direction: str | None = None
-    thesis_target_reached: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,15 +117,6 @@ def effective_priority(facts: DecisionFacts) -> tuple[str, list[str]]:
     if facts.position_assessment == "RISK_BUDGET_EXCEEDED":
         reasons.append("风险预算被突破，提升为 HIGH")
         priority = "HIGH" if priority not in HIGH_PRIORITIES else priority
-    if facts.market_move_alert:
-        reasons.append("市场异动，提升优先级")
-        if facts.market_move_severity == "URGENT":
-            priority = "URGENT"
-        elif priority not in HIGH_PRIORITIES:
-            priority = "HIGH"
-    if facts.thesis_target_reached and priority not in HIGH_PRIORITIES:
-        reasons.append("Thesis 目标价触及，提升为 HIGH")
-        priority = "HIGH"
     if facts.triggered_invalidations and priority != "URGENT":
         reasons.append("失效条件触发，提升为 HIGH")
         priority = "HIGH"
@@ -155,8 +138,6 @@ def dedupe_key(
             facts.alignment,
             thresholds,
             facts.actionable_key or "",
-            facts.market_move_direction or "",
-            str(facts.thesis_target_reached),
         ]
     )
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -206,13 +187,6 @@ def evaluate(
         triggers.append("N4")
     if facts.position_assessment == "RISK_BUDGET_EXCEEDED":
         triggers.append("N5")
-    if facts.market_move_alert:
-        triggers.append("N6")
-    target_transition = facts.thesis_target_reached and not (
-        previous_decision is not None and previous_decision.thesis_target_reached
-    )
-    if target_transition:
-        triggers.append("N7")
 
     if not triggers:
         return PolicyResult(
@@ -223,12 +197,7 @@ def evaluate(
             override_reasons=override_reasons,
         )
 
-    if (
-        facts.actionable_key
-        and recent
-        and not facts.market_move_alert
-        and not target_transition
-    ):
+    if facts.actionable_key and recent:
         latest = max(recent, key=lambda item: item.created_at)
         if latest.actionable_key == facts.actionable_key:
             return PolicyResult(
@@ -242,8 +211,6 @@ def evaluate(
 
     risk_only = (
         facts.position_assessment == "RISK_BUDGET_EXCEEDED"
-        and not facts.market_move_alert
-        and not target_transition
         and not (set(triggers) & {"N2", "N3"})
     )
     if risk_only and not preferences.risk_alert_enabled:
@@ -268,7 +235,7 @@ def evaluate(
             override_reasons=override_reasons,
         )
 
-    if recent and not facts.market_move_alert and not target_transition:
+    if recent:
         latest = max(recent, key=lambda item: item.created_at)
         if (
             latest.decision == facts.decision
@@ -287,8 +254,6 @@ def evaluate(
     if (
         preferences.quiet_hours_enabled
         and priority not in QUIET_BYPASS_PRIORITIES
-        and not facts.market_move_alert
-        and not target_transition
         and quiet_hours_active(
             now,
             start=preferences.quiet_hours_start,
@@ -308,8 +273,6 @@ def evaluate(
     if (
         preferences.email_enabled
         and priority not in QUIET_BYPASS_PRIORITIES
-        and not facts.market_move_alert
-        and not target_transition
         and emails_sent_today >= preferences.daily_email_limit
     ):
         return PolicyResult(

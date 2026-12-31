@@ -278,9 +278,6 @@ class DataQuality(BaseModel):
     status: DataQualityEnum = "GOOD"
     missing: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
-    market_movement: dict[str, Any] | None = None
-    thesis_target_reached: bool = False
-    thesis_target_summary: str | None = None
     staleness: str = "FRESH"
     as_of: str | None = None
 

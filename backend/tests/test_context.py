@@ -93,7 +93,7 @@ def test_thesis_dict_strips_risk_budget_fields() -> None:
     assert risk["account_equity_usd"] == "1000"
 
 
-def test_market_movement_detects_large_move() -> None:
+def test_market_movement_reports_recent_changes_without_forced_alert() -> None:
     quote = SimpleNamespace(
         price=Decimal("52000"),
         change_24h_pct=Decimal("1"),
@@ -106,13 +106,14 @@ def test_market_movement_detects_large_move() -> None:
         "1d": [{"close": "51500"}, {"close": "52000"}],
     }
     movement = market_movement(quote, bars)
-    assert movement["alert"] is True
-    assert movement["direction"] == "UP"
-    assert movement["severity"] == "HIGH"
-    assert any(item["timeframe"] == "1h" for item in movement["triggered"])
+    assert movement["changes"]["1h"] == "4.00"
+    assert movement["changes"]["4h"] == "1.96"
+    assert movement["changes"]["24h"] == "1.00"
+    assert "alert" not in movement
+    assert "severity" not in movement
 
 
-def test_market_movement_flags_severe_move_as_urgent() -> None:
+def test_market_movement_handles_down_move() -> None:
     quote = SimpleNamespace(
         price=Decimal("47000"),
         change_24h_pct=None,
@@ -125,9 +126,9 @@ def test_market_movement_flags_severe_move_as_urgent() -> None:
         "1d": [{"close": "48000"}, {"close": "47000"}],
     }
     movement = market_movement(quote, bars)
-    assert movement["alert"] is True
-    assert movement["direction"] == "DOWN"
-    assert movement["severity"] == "URGENT"
+    assert movement["changes"]["1h"] == "-6.00"
+    assert movement["changes"]["4h"] == "-9.62"
+    assert "from_high_24h_pct" in movement
 
 
 def test_thesis_progress_reports_target_distance_and_reached() -> None:
